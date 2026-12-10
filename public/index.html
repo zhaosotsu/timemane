@@ -1,10 +1,30 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="dark">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="color-scheme" content="dark" />
-  <meta name="theme-color" content="#0b1424" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="theme-color" content="#edf2fa" />
+  <script>
+    /* 首屏主题：先于样式表执行，避免闪白/闪黑（与 js/theme.js 的存储键保持一致） */
+    (function () {
+      try {
+        var mode = localStorage.getItem('timemane-theme') || 'light';
+        if (mode !== 'light' && mode !== 'dark' && mode !== 'auto') mode = 'light';
+        var resolved = mode;
+        if (mode === 'auto') {
+          resolved = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        }
+        var root = document.documentElement;
+        root.dataset.theme = resolved;
+        root.dataset.themeMode = mode;
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0b1424' : '#edf2fa');
+      } catch (error) {
+        /* 忽略存储异常，使用默认浅色 */
+      }
+    })();
+  </script>
   <meta name="description" content="TimeMane 校园铃声中控台：局域网内定时把铃声推送到小爱音箱，支持手机与电脑实时联动。" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />

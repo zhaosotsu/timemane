@@ -34,6 +34,7 @@ import {
   detectClientName,
 } from '../presence.js';
 import { runtimeClients as runtimeClientsSafe } from '../model.js';
+import { applyTheme, getMode, modeLabel } from '../theme.js';
 
 export const id = 'settings';
 export const title = '设置';
@@ -88,6 +89,7 @@ export function render(view, ctx) {
       h('div', { class: 'settings-col' },
         schoolCard(settings, ctx),
         playbackCard(settings, ctx),
+        appearanceCard(ctx),
         xiaomiTtsCard(settings, ctx),
         pinCard(settings, ctx),
       ),
@@ -214,6 +216,44 @@ function playbackCard(settings, ctx) {
           checked: settings.preferMp3 !== false,
           onChange: (event) => patch('preferMp3', event.target.checked, '设置已保存'),
         }),
+      ),
+    ],
+  });
+}
+
+/* ---------------------------------------------------------------- 外观主题 */
+
+function appearanceCard(ctx) {
+  const current = getMode();
+  const options = [
+    { mode: 'light', label: '浅色', iconName: 'sun', hint: '明亮清爽，白天/投影更清晰' },
+    { mode: 'dark', label: '深色', iconName: 'moon', hint: '暗光环境更舒适' },
+    { mode: 'auto', label: '跟随系统', iconName: 'desktop', hint: '按设备外观设置自动切换' },
+  ];
+  const chips = options.map((option) => {
+    const active = current === option.mode;
+    const btn = h('button', {
+      class: `theme-chip${active ? ' is-active' : ''}`,
+      type: 'button',
+      title: option.hint,
+      'aria-pressed': active ? 'true' : 'false',
+      onClick: () => {
+        applyTheme(option.mode);
+        toast(`外观已切换为${modeLabel(option.mode)}`, { type: 'success', timeout: 1600 });
+        ctx.rerender?.();
+      },
+    }, icon(option.iconName, 15), h('span', { text: option.label }));
+    return btn;
+  });
+
+  return card({
+    title: '外观',
+    desc: '浅色 / 深色 / 跟随系统 · 仅对本设备生效',
+    iconName: 'sun',
+    children: [
+      h('div', { class: 'form-section' },
+        h('div', { class: 'theme-picker' }, chips),
+        h('p', { class: 'muted small', text: '切换立即生效，带平滑动效；手机和电脑可以各自选择喜欢的样式。' }),
       ),
     ],
   });

@@ -14,6 +14,7 @@ import {
   toastError,
 } from './js/ui.js';
 import { connectEvents } from './js/sse.js';
+import { initTheme, onThemeChange, cycleTheme, getMode, resolveMode, modeLabel } from './js/theme.js';
 import {
   getClientId,
   startPresence,
@@ -57,12 +58,18 @@ const app = {
   onlineHandler: null,
   booted: false,
   rendering: false,
+  enterTimer: null,
+  bootTimer: null,
   unsub: null,
 };
 
 /* ------------------------------------------------------------------ 启动 */
 
 initUI();
+initTheme();
+onThemeChange(() => {
+  if (app.booted) renderTopbar();
+});
 registerServiceWorker();
 bindGlobalEvents();
 
@@ -319,7 +326,7 @@ function onHashChange() {
   app.pageId = next;
   setActiveNav(next);
   document.title = `${PAGE_MAP.get(next).label} · TimeMane 校园铃声中控台`;
-  renderPage();
+  renderPage({ animate: true });
 }
 
 function renderAll() {
@@ -364,7 +371,7 @@ const ctx = {
   },
 };
 
-function renderPage() {
+function renderPage({ animate = false } = {}) {
   if (!PAGE_MAP.has(app.pageId)) app.pageId = 'dashboard';
   const page = PAGE_MAP.get(app.pageId).page;
   const view = $('#view');
@@ -390,12 +397,31 @@ function renderPage() {
   setActiveNav(app.pageId);
   document.title = `${PAGE_MAP.get(app.pageId).label} · TimeMane 校园铃声中控台`;
   syncAuditionButtons();
+  if (animate) playViewEnter(view);
   // 恢复滚动位置
   requestAnimationFrame(() => {
     window.scrollTo(0, scrollY);
     if (mainEl) mainEl.scrollTop = mainScroll;
   });
   updateLive();
+}
+
+/** 切页入场动画：内容卡片依次浮入（尊重「减少动画」系统设置） */
+function playViewEnter(view) {
+  try {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  } catch {
+    /* 老浏览器忽略 */
+  }
+  view.classList.remove('is-entering');
+  // 读取一次布局，确保快速来回切页时动画也能重播
+  void view.offsetWidth;
+  view.classList.add('is-entering');
+  if (app.enterTimer) clearTimeout(app.enterTimer);
+  app.enterTimer = setTimeout(() => {
+    view.classList.remove('is-entering');
+    app.enterTimer = null;
+  }, 700);
 }
 
 function isEditingInView() {
@@ -449,6 +475,18 @@ function renderTopbar() {
     sseStatus === 'connecting' ? h('span', { class: 'spinner tiny' }) : icon(sseStatus === 'online' ? 'sync' : 'offline', 14),
     h('span', { text: syncLabel }),
   );
+  const themeMode = getMode();
+  const themeBtn = h('button', {
+    class: 'icon-btn theme-toggle',
+    type: 'button',
+    title: `外观：${modeLabel(themeMode)}（点击切换）`,
+    'aria-label': `外观：${modeLabel(themeMode)}，点击切换`,
+    onClick: () => {
+      const next = cycleTheme();
+      toast(`外观已切换为${modeLabel(next)}`, { type: 'success', timeout: 1800 });
+      renderTopbar();
+    },
+  }, icon(resolveMode(themeMode) === 'light' ? 'sun' : 'moon', 17));
   const retryBtn = sseStatus === 'offline'
     ? h('button', { class: 'btn btn-ghost btn-sm topbar-retry', type: 'button', onClick: retryConnect }, icon('refresh', 15), '重连')
     : null;
@@ -486,6 +524,7 @@ function renderTopbar() {
     h('div', { class: 'topbar-meta' },
       badges,
       h('div', { class: 'topbar-right' },
+        themeBtn,
         retryBtn,
         lanBtn,
         syncChip,
@@ -651,6 +690,11 @@ function platformIcon(platform) {
 function showBoot(text) {
   const box = $('#boot-screen');
   if (!box) return;
+  if (app.bootTimer) {
+    clearTimeout(app.bootTimer);
+    app.bootTimer = null;
+  }
+  box.classList.remove('is-leaving');
   box.hidden = false;
   const tip = box.querySelector('.boot-tip');
   if (tip) tip.textContent = text;
@@ -659,6 +703,11 @@ function showBoot(text) {
 function showBootError(error) {
   const box = $('#boot-screen');
   if (!box) return;
+  if (app.bootTimer) {
+    clearTimeout(app.bootTimer);
+    app.bootTimer = null;
+  }
+  box.classList.remove('is-leaving');
   box.hidden = false;
   box.innerHTML = '';
   const retry = h('button', {
@@ -680,7 +729,14 @@ function showBootError(error) {
 
 function hideBoot() {
   const box = $('#boot-screen');
-  if (box) box.hidden = true;
+  if (!box || box.hidden) return;
+  if (app.bootTimer) clearTimeout(app.bootTimer);
+  box.classList.add('is-leaving');
+  app.bootTimer = setTimeout(() => {
+    box.hidden = true;
+    box.classList.remove('is-leaving');
+    app.bootTimer = null;
+  }, 230);
 }
 
 function bindGlobalEvents() {

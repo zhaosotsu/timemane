@@ -344,7 +344,8 @@ player.discover({ timeoutMs })
 ### 10.1 技术
 
 - 单页应用：`index.html` + ES Module（`app.js` 可再拆分 `js/*.js`），无构建、无外部依赖、无 CDN。
-- 视觉：深色「控制台」风格（深蓝灰底 + 青色/琥珀强调色），大号数字时钟，卡片式布局，圆角、微阴影、清晰层级；支持 1440px 桌面与 360px 手机；手机底部 Tab 栏。
+- 视觉：浅色「控制台」为默认主题（明亮背景 + 青色强调色），可切换深色 / 跟随系统；两种主题共用一套 CSS 变量（`data-theme="light"` / `"dark"`），不允许为某个主题复制整页样式。大号数字时钟，卡片式布局，圆角、微阴影、清晰层级；支持 1440px 桌面与 360px 手机；手机底部 Tab 栏。
+- 动效：统一使用 `--dur-1/2/3` 与 `--ease-out` / `--ease-spring` 变量；只对 `transform` / `opacity` / 颜色做过渡；切页时内容卡片依次浮入；主题切换优先用 View Transitions（不支持则瞬时切换）；必须尊重 `prefers-reduced-motion: reduce`（关闭入场/过渡动画）。
 - 必须：`manifest.webmanifest` + `sw.js`（缓存 App Shell，离线可打开 UI，接口不缓存）+ 图标 `/icons/icon-192.png`、`/icons/icon-512.png`、`/icons/maskable-512.png`、`/icons/apple-touch-icon.png`（lead 生成）。
 - 中文界面、无外部字体（用系统字体栈）。
 - 交互反馈：Toast 提示、按钮 loading/禁用态、删除二次确认、空状态插画（用内联 SVG）。
@@ -364,7 +365,7 @@ player.discover({ timeoutMs })
 5. **音箱 Speakers**：`发现音箱`（SSDP，带 loading 与结果列表，一键添加）、手动添加（IP + 端口，探测成功再保存）、每个音箱卡片（在线状态、模型、地址、位置、启用开关、单独音量、测试播放、删除、重命名）；显示「如何开启小爱 DLNA」帮助入口（文案见 docs）。
 6. **日历 Calendar**：月历视图，标记调休/假日，点击日期添加覆盖（假日/调休上班/自定义：跳过某些日程 + 额外铃声），学期起止日期；今日生效说明。
 7. **日志 Logs**：按时间倒序列出（类型、结果色标、详情、来源），筛选（全部/打铃/错误），清空。
-8. **设置 Settings**：学校名、默认音量、静音、模拟模式、本机兜底、自动发现、优先 mp3、PIN 设置/取消、备份导出（下载 JSON）、导入（选择 JSON）、关于（版本/服务器信息）；显示服务器时间与局域网地址，方便手机输入。
+8. **设置 Settings**：学校名、默认音量、静音、模拟模式、本机兜底、自动发现、优先 mp3、外观主题（浅色/深色/跟随系统）、PIN 设置/取消、备份导出（下载 JSON）、导入（选择 JSON）、关于（版本/服务器信息）；显示服务器时间与局域网地址，方便手机输入。
 9. **联动**：SSE 保持连接；断线显示「同步中…」并自动重连；收到 state 全量刷新渲染；操作后局部 loading 直至快照返回；本地时钟每秒刷新倒计时（用 `runtime.nowMs - Date.now()` 偏移）。
 
 ### 10.3 前端约定
@@ -373,6 +374,7 @@ player.discover({ timeoutMs })
 - 客户端 id：`localStorage["tm_clientId"]`（`c-` + 随机），platform 由 UA 判断（显示 Windows/Android/iOS/其他）。
 - 端点与数据结构严格按 §7；不要在客户端自行计算日历/下次铃声（用 `runtime`）。
 - 页面状态管理简单可靠：单一 `state` 全局对象 + 渲染函数；避免复杂框架。
+- 外观主题：存储在 `localStorage["timemane-theme"]`（`light` / `dark` / `auto`，默认 `light`），仅对本设备生效；`index.html` 内联脚本需在样式表之前应用一次，避免首屏闪色；顶栏与「设置 → 外观」都能切换。
 - 代码注释用中文。
 
 ## 11. 文档（`README.md` + `docs/`）要求

@@ -52,7 +52,7 @@ export function toast(message, options = {}) {
     removed = true;
     clearTimeout(timer);
     el.classList.add('toast-hide');
-    setTimeout(() => el.remove(), 180);
+    setTimeout(() => el.remove(), 230);
   }
 
   toastRoot.appendChild(el);
@@ -183,7 +183,7 @@ export function openModal(options = {}) {
     setTimeout(() => {
       overlay.remove();
       if (!modalRoot.querySelector('.modal-overlay')) modalRoot.hidden = true;
-    }, 160);
+    }, 340);
     if (previousFocus && typeof previousFocus.focus === 'function') {
       try {
         previousFocus.focus({ preventScroll: true });

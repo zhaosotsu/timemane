@@ -7,11 +7,18 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "display_override": ["standalone", "minimal-ui"],
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "portrait-primary",
-  "theme_color": "#0b1424",
-  "background_color": "#070d18",
-  "categories": ["education", "utilities", "productivity"],
+  "theme_color": "#edf2fa",
+  "background_color": "#f6f9ff",
+  "categories": [
+    "education",
+    "utilities",
+    "productivity"
+  ],
   "icons": [
     {
       "src": "/icons/icon-192.png",
@@ -38,21 +45,36 @@
       "short_name": "总览",
       "description": "查看时钟、下一条铃声与今日时间轴",
       "url": "/#/dashboard",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
       "name": "作息表",
       "short_name": "作息",
       "description": "管理自动打铃日程",
       "url": "/#/schedules",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
       "name": "日志",
       "short_name": "日志",
       "description": "查看打铃与系统日志",
       "url": "/#/logs",
-      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "/icons/icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ]
 }
