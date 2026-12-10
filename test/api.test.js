@@ -185,6 +185,33 @@ test('PATCH settings 部分更新且拒绝 pinHash', async () => {
   assert.equal(invalid.data.error.code, 'INVALID_VOLUME');
 });
 
+test('小爱云端语音播报：状态 / 未配置校验 / 设置归一化', async () => {
+  const status = await call('GET', '/api/xiaomi/status');
+  assert.equal(status.status, 200);
+  assert.equal(status.data.configured, false);
+  assert.deepEqual(status.data.devices, []);
+  assert.equal(status.data.settings.enabled, false);
+
+  const enable = await call('PATCH', '/api/settings', { body: { xiaomiTts: { enabled: true } } });
+  assert.equal(enable.status, 400);
+  assert.equal(enable.data.error.code, 'XIAOMI_NOT_CONFIGURED');
+
+  const saved = await call('PATCH', '/api/settings', {
+    body: { xiaomiTts: { enabled: false, dids: ['a', 'a', 3], prefix: ' 叮咚，', suffix: '到了' } },
+  });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data.state.settings.xiaomiTts, {
+    enabled: false,
+    dids: ['a'],
+    prefix: '叮咚，',
+    suffix: '到了',
+  });
+
+  const testAnnounce = await call('POST', '/api/xiaomi/test', { body: { text: '测试' } });
+  assert.equal(testAnnounce.status, 400);
+  assert.equal(testAnnounce.data.error.code, 'XIAOMI_NOT_CONFIGURED');
+});
+
 /* ------------------------------------------------------------------ */
 /* 作息表 CRUD / bulk / 模板                                           */
 /* ------------------------------------------------------------------ */

@@ -6,6 +6,7 @@ pnpm-lock.yaml
 data/state.json
 data/state.json.bak
 data/secret.txt
+data/xiaomi-tts.json
 data/bells/uploads/*
 !data/bells/uploads/.gitkeep
 data/*.log

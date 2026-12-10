@@ -1,6 +1,6 @@
 {
   "name": "timemane",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "description": "TimeMane 校园铃声中控台 —— 局域网小爱音箱/Windows/Android 联动打铃",
@@ -12,6 +12,7 @@
     "dev": "node --watch src/server.js",
     "test": "node --test",
     "smoke": "node tools/smoke.js",
+    "xiaomi:auth": "node tools/xiaomi-auth.js",
     "build:bells": "node tools/build-bells.js",
     "build:icons": "python tools/gen-icons.py",
     "build:sample": "node tools/make-sample.js",

@@ -223,6 +223,14 @@ export const api = {
     body: currentPin !== undefined ? { pin, currentPin } : { pin },
   }),
 
+  // 小爱云端语音播报
+  xiaomiStatus: () => apiFetch('/api/xiaomi/status'),
+  xiaomiTest: (text = '') => apiFetch('/api/xiaomi/test', {
+    method: 'POST',
+    body: { text },
+    timeoutMs: 30000,
+  }),
+
   // 作息表
   createSchedule: (payload) => apiFetch('/api/schedules', { method: 'POST', body: payload }),
   updateSchedule: (id, payload) => apiFetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),

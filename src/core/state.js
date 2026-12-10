@@ -66,6 +66,13 @@ export const DEFAULT_SETTINGS = {
   autoDiscover: true,
   preferMp3: true,
   theme: 'dark',
+  /** 小米云端语音播报（可选，默认关闭；账号配置在 data/xiaomi-tts.json） */
+  xiaomiTts: {
+    enabled: false,
+    dids: [],
+    prefix: '',
+    suffix: '',
+  },
 };
 
 /* ------------------------------------------------------------------ */
@@ -109,6 +116,20 @@ function asNumberOrNull(v, fallback = null, min = 0, max = 100) {
   const n = typeof v === 'number' ? v : Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+/** 归一化「小爱云端语音播报」设置 */
+export function normalizeXiaomiTts(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const dids = Array.isArray(src.dids)
+    ? [...new Set(src.dids.map((id) => asString(id, '', 80)).filter(Boolean))]
+    : [];
+  return {
+    enabled: asBool(src.enabled, false),
+    dids,
+    prefix: asString(src.prefix, '', 20),
+    suffix: asString(src.suffix, '', 20),
+  };
 }
 
 /** 校验时间（输入允许 8:5 / 08:05，输出统一补零为 HH:MM） */
@@ -169,11 +190,17 @@ export function createEmptyRuntime() {
  */
 export function createState(bells = null, settings = {}) {
   const list = Array.isArray(bells) && bells.length ? bells : BUILTIN_BELLS.map(builtinBellToStateSafe);
+  const mergedSettings = { ...DEFAULT_SETTINGS, ...settings };
+  mergedSettings.xiaomiTts = {
+    ...DEFAULT_SETTINGS.xiaomiTts,
+    ...(isPlainObject(settings.xiaomiTts) ? settings.xiaomiTts : {}),
+    dids: Array.isArray(settings.xiaomiTts?.dids) ? [...settings.xiaomiTts.dids] : [],
+  };
   return {
     schemaVersion: SCHEMA_VERSION,
     version: 1,
     updatedAt: new Date().toISOString(),
-    settings: { ...DEFAULT_SETTINGS, ...settings },
+    settings: mergedSettings,
     bells: list.map((b) => ({ ...b })),
     speakers: [],
     schedules: [],
@@ -268,6 +295,7 @@ export function normalizeState(raw, catalogBells = null, options = {}) {
     autoDiscover: asBool(rs.autoDiscover, DEFAULT_SETTINGS.autoDiscover),
     preferMp3: asBool(rs.preferMp3, DEFAULT_SETTINGS.preferMp3),
     theme: rs.theme === 'light' ? 'light' : 'dark',
+    xiaomiTts: normalizeXiaomiTts(rs.xiaomiTts),
   };
 
   /* ---- 音箱 ---- */

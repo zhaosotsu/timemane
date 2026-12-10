@@ -68,8 +68,15 @@
 
 | 方法 | 路径 | 用途 | 鉴权 |
 | --- | --- | --- | --- |
-| PATCH | `/api/settings` | 部分更新 `settings`（不允许写 `pinHash`） | 需 |
+| PATCH | `/api/settings` | 部分更新 `settings`（不允许写 `pinHash`；含可选的 `xiaomiTts` 对象） | 需 |
 | POST | `/api/settings/pin` | `{ pin, currentPin? }`；`pin: ""` 表示取消 PIN；设置时须 4–8 位数字 | 需 |
+
+### 小爱云端语音播报（可选）
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| GET | `/api/xiaomi/status` | 配置状态与音箱列表：`{ configured, attached, devices:[{did,name,model,online}], importedAt, lastAt, lastError, settings }` | 需 |
+| POST | `/api/xiaomi/test` | 发送一次测试播报：`{ text? }`；需先运行 `node tools/xiaomi-auth.js` 生成 `data/xiaomi-tts.json` | 需 |
 
 ### 作息表
 

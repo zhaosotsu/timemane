@@ -236,7 +236,7 @@ export async function createServer({ port = 0, host = '0.0.0.0', dataDir = null,
       return `http://${ip}:${serverInfo.port}`;
     },
   });
-  api = createApi({ store, sse, presence, auth, player, serverInfo, tickMs });
+  api = createApi({ store, sse, presence, auth, player, serverInfo, tickMs, dataDir: resolvedDataDir });
 
   function uploadDirOf() {
     return path.join(resolvedDataDir, 'bells', 'uploads');

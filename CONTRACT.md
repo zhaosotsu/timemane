@@ -56,11 +56,12 @@ timemane/
 │  │  ├─ upnp.js             [backend] 设备描述 XML 解析、SOAP、DIDL
 │  │  ├─ dlna.js             [backend] DLNA 适配器：SetAVTransportURI/Play/Stop/SetVolume/GetTransportInfo
 │  │  └─ local.js            [backend] 本机播放兜底（Windows PowerShell）
+│  ├─ xiaomi/                [backend] 可选：小爱云端语音播报（云接口签名 / TTS 编排）
 │  └─ web/                   [backend] 可选：静态文件服务工具（也可并入 server.js）
 ├─ public/                   [frontend] 中控台 SPA（index.html/app.js/...）
 ├─ test/                     [按任务] node:test 单测与集成测试
-├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js
-└─ docs/                     [docs] 细分文档（使用手册、小爱 DLNA、Android、Windows 部署、FAQ）
+├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js / xiaomi-auth.js
+└─ docs/                     [docs] 细分文档（使用手册、小爱 DLNA、小爱语音播报、Android、Windows 部署、FAQ）
 ```
 
 **写入边界（硬性）**：每个 Agent 只写自己名下的文件；禁止修改别人文件、禁止 `git checkout`/`reset`。需要别人改时写进报告由 lead 协调。
@@ -93,7 +94,13 @@ PORT=8899 DATA_DIR=... node src/server.js   # 测试用
     "localFallback": false,         // 音箱不可达时是否用服务器本机声卡播放
     "autoDiscover": true,           // 启动后自动发现一次音箱
     "preferMp3": true,              // DLNA 优先推 mp3（兼容性最好）
-    "theme": "dark"
+    "theme": "dark",
+    "xiaomiTts": {                  // 可选：小爱云端语音播报（账号令牌单独存 data/xiaomi-tts.json）
+      "enabled": false,
+      "dids": [],                   // 目标音箱 did；空数组=全部已配置音箱
+      "prefix": "",                 // 播报前缀，≤20 字
+      "suffix": ""                  // 播报后缀，≤20 字
+    }
   },
 
   "bells": [                        // 铃声库：内置来自 manifest，自定义来自上传
@@ -194,6 +201,7 @@ PORT=8899 DATA_DIR=... node src/server.js   # 测试用
 - 主循环每 **1000ms** tick 一次（服务器启动立即先跑一次）。
 - 到点判定：`HH:MM` 与当前分钟相同，且该条目当天未触发（`runtime.fired[date]` 记录 key `schedule:<id>` / `override:<date>:<i>`）；允许 90 秒宽限（服务器卡顿/重启后补播，日志标「补播」）。
 - 触发时：若 `settings.muteAll` → 记 `skip` 日志、标记已触发、不发声；否则调用 player。
+- 可选语音播报：`settings.xiaomiTts.enabled` 且 `data/xiaomi-tts.json` 已配置时，每条触发另发一次云端 TTS（文本=前缀+日程名+后缀）；无可用 DLNA 音箱时只发 TTS，不产生「无音箱」失败日志；`dryRun` 下只记 skip 日志。该通道依赖公网，默认关闭。
 - 同一次 tick 可能有多条同时到点，**全部执行**（并发）。
 - 每个条目触发后立即写入 `attempted` 集合，避免同一分钟重复。
 - 客户端倒计时基于 `runtime.next`（服务器算好）与 `runtime.nowMs` 偏移，不在前端算日历。
@@ -227,6 +235,8 @@ PORT=8899 DATA_DIR=... node src/server.js   # 测试用
 | POST | `/api/presence/leave` | `{ clientId }` | `{ ok:true }` |
 | PATCH | `/api/settings` | 部分 settings（不允许写 pinHash） | `{ state, runtime }` |
 | POST | `/api/settings/pin` | `{ pin, currentPin? }`，pin 为空字符串=取消 PIN；设置时 pin 必须 4-8 位数字 | `{ state, runtime }` |
+| GET | `/api/xiaomi/status` | 小爱云端语音播报状态：`{ configured, attached, devices:[{did,name,model,online}], importedAt, lastAt, lastError, settings }` | 同左 |
+| POST | `/api/xiaomi/test` | `{ text? }` 发送一次测试语音播报（需已导入 `data/xiaomi-tts.json`） | `{ ok, text, results:[{did,name,ok,detail,tookMs}], detail }` |
 | POST | `/api/schedules` | 新增：`{ name, time, days, bellId, type?, enabled?, targets?, volume?, remark? }` | `201 { state, runtime }` |
 | PATCH | `/api/schedules/:id` | 部分字段更新（同上字段） | `{ state, runtime }` |
 | DELETE | `/api/schedules/:id` | 删除 | `{ state, runtime }` |
@@ -369,6 +379,7 @@ player.discover({ timeoutMs })
 5. `docs/faq.md`：无声音、找不到音箱、倒计时不动、日志解读、数据备份恢复、修改端口（`PORT` 环境变量）。
 6. `docs/api.md`：接口简表（可直接引用本契约 §7）。
 7. `docs/usage.md`：老师视角使用手册：10 分钟上线、首次配置（设置/PIN/音箱/作息表模板/调休日历）、演练验收、日常操作、按场景查操作、定期检查清单与常见坑。
+8. `docs/xiaomi-tts.md`：小爱云端语音播报（可选通道）：适用型号、账号凭据准备、启用步骤、限制与排错。
 
 文档中链接真实可信（可引用小米官方帮助页等），命令与文件名必须和仓库一致。`.bat`/`.sh` 要能用（UTF-8、检测 node、提示地址）。
 

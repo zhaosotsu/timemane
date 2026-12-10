@@ -30,6 +30,7 @@ import {
 import { TEST_BELL_ID } from './core/catalog.js';
 import { hashPin } from './auth.js';
 import { addLog } from './store.js';
+import { buildAnnounceText, createXiaomiTts } from './xiaomi/tts.js';
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 const MAX_JSON_BYTES = 2 * 1024 * 1024;
@@ -74,6 +75,7 @@ const SETTINGS_WRITABLE_KEYS = [
   'autoDiscover',
   'preferMp3',
   'theme',
+  'xiaomiTts',
 ];
 
 /** API 业务错误（会被转成统一错误 JSON） */
@@ -307,9 +309,9 @@ function ffprobeDurationMs(filePath) {
 
 /**
  * 创建调度器实例（每 tickMs 判定一次到点条目）
- * @param {{store:object, player:object, onChange?:Function, tickMs?:number}} options
+ * @param {{store:object, player:object, xiaomiTts?:object|null, onChange?:Function, tickMs?:number}} options
  */
-export function createScheduler({ store, player, onChange = null, tickMs = DEFAULT_TICK_MS } = {}) {
+export function createScheduler({ store, player, xiaomiTts = null, onChange = null, tickMs = DEFAULT_TICK_MS } = {}) {
   let timer = null;
   let busy = false;
   let stopped = false;
@@ -324,7 +326,13 @@ export function createScheduler({ store, player, onChange = null, tickMs = DEFAU
       const due = dueItems(state, now);
       if (!due.length) return null;
 
-      const muted = state.settings.muteAll === true;
+      const settings = state.settings || {};
+      const ttsSettings = settings.xiaomiTts || {};
+      const ttsReady = Boolean(xiaomiTts && xiaomiTts.status().configured);
+      const ttsEnabled = ttsReady && ttsSettings.enabled === true;
+      const dryRun = settings.dryRun === true;
+      const hasSpeakers = (state.speakers || []).some((speaker) => speaker.enabled !== false);
+      const muted = settings.muteAll === true;
       const playable = [];
       for (const item of due) {
         markFired(state, item.date, item.key);
@@ -359,50 +367,105 @@ export function createScheduler({ store, player, onChange = null, tickMs = DEFAU
         }
       }
 
-      // 同一次 tick 的多条按顺序串行播放，避免声音叠加
+      // 同一次 tick 的多条按顺序执行，避免声音叠加
       for (const { item, bell } of playable) {
         if (stopped) break;
         const late = Boolean(item.late);
-        try {
-          if (!bell) {
+        // 有可用音箱时走原有音频链路；没有音箱但开了语音播报时，不再制造「无音箱」失败日志
+        const wantAudio = hasSpeakers || !ttsEnabled;
+        if (wantAudio) {
+          try {
+            if (!bell) {
+              addLog(store, {
+                type: 'play',
+                level: 'warn',
+                result: 'fail',
+                title: `${item.name} 播放失败`,
+                detail: '日程引用的铃声不存在或已被删除',
+                scheduleId: item.scheduleId || '',
+                bellId: item.bellId,
+                speakerIds: [],
+                source: 'schedule',
+              });
+            } else {
+              await player.play({
+                bell,
+                targets: item.targets,
+                volume: item.volume,
+                reason: item.name,
+                source: 'schedule',
+                scheduleId: item.scheduleId || '',
+                late,
+              });
+            }
+          } catch (error) {
             addLog(store, {
-              type: 'play',
-              level: 'warn',
+              type: 'error',
+              level: 'error',
               result: 'fail',
-              title: `${item.name} 播放失败`,
-              detail: '日程引用的铃声不存在或已被删除',
+              title: `${item.name} 播放异常`,
+              detail: String(error?.message || error).slice(0, 300),
               scheduleId: item.scheduleId || '',
               bellId: item.bellId,
               speakerIds: [],
               source: 'schedule',
             });
-            continue;
+            try {
+              store.commit({ reason: 'tick' });
+            } catch {
+              /* 忽略 */
+            }
           }
-          await player.play({
-            bell,
-            targets: item.targets,
-            volume: item.volume,
-            reason: item.name,
-            source: 'schedule',
-            scheduleId: item.scheduleId || '',
-            late,
-          });
-        } catch (error) {
-          addLog(store, {
-            type: 'error',
-            level: 'error',
-            result: 'fail',
-            title: `${item.name} 播放异常`,
-            detail: String(error?.message || error).slice(0, 300),
-            scheduleId: item.scheduleId || '',
-            bellId: item.bellId,
-            speakerIds: [],
-            source: 'schedule',
-          });
-          try {
-            store.commit({ reason: 'tick' });
-          } catch {
-            /* 忽略 */
+        }
+
+        // 可选：小米云端语音播报（不适合 DLNA 的音箱用）
+        if (ttsEnabled) {
+          if (dryRun) {
+            addLog(store, {
+              type: 'play',
+              level: 'info',
+              result: 'skip',
+              title: `语音播报 · ${item.name}`,
+              detail: '模拟模式，未发送云端语音播报',
+              scheduleId: item.scheduleId || '',
+              bellId: item.bellId,
+              speakerIds: [],
+              source: 'schedule',
+            });
+          } else {
+            try {
+              const text = buildAnnounceText(ttsSettings, item.name);
+              const result = await xiaomiTts.announce(text, { dids: ttsSettings.dids, volume: item.volume });
+              const nameList = (result.results || []).map((r) => `${r.name}${r.ok ? '✓' : '✗'}`).join('、');
+              addLog(store, {
+                type: 'play',
+                level: result.ok ? 'info' : 'warn',
+                result: result.ok ? 'ok' : 'fail',
+                title: `语音播报 · ${item.name}`,
+                detail: `${result.detail}${nameList ? `（${nameList}）` : ''}${late ? '（补播）' : ''}`,
+                scheduleId: item.scheduleId || '',
+                bellId: item.bellId,
+                speakerIds: [],
+                source: 'schedule',
+              });
+            } catch (error) {
+              addLog(store, {
+                type: 'play',
+                level: 'warn',
+                result: 'fail',
+                title: `语音播报 · ${item.name}`,
+                detail: String(error?.message || error).slice(0, 300),
+                scheduleId: item.scheduleId || '',
+                bellId: item.bellId,
+                speakerIds: [],
+                source: 'schedule',
+              });
+            }
+            try {
+              store.commit({ reason: 'tick' });
+            } catch {
+              /* 忽略 */
+            }
           }
         }
       }
@@ -455,11 +518,11 @@ let globalScheduler = null;
 
 /**
  * 启动调度循环（契约签名；createApi 内部使用同款实现）
- * @param {{store:object, player:object, presence?:object, onChange?:Function, tickMs?:number}} options
+ * @param {{store:object, player:object, presence?:object, xiaomiTts?:object|null, onChange?:Function, tickMs?:number}} options
  */
-export function startScheduler({ store, player, presence = null, onChange = null, tickMs = DEFAULT_TICK_MS } = {}) {
+export function startScheduler({ store, player, presence = null, xiaomiTts = null, onChange = null, tickMs = DEFAULT_TICK_MS } = {}) {
   stopScheduler();
-  globalScheduler = createScheduler({ store, player, onChange, tickMs });
+  globalScheduler = createScheduler({ store, player, xiaomiTts, onChange, tickMs });
   globalScheduler.start();
   return globalScheduler;
 }
@@ -486,7 +549,7 @@ export async function tick(now = new Date()) {
  * 创建 API 处理器
  * @param {{
  *   store: object, sse?: object, presence?: object, auth?: object, player?: object,
- *   serverInfo?: object, tickMs?: number, version?: string,
+ *   serverInfo?: object, tickMs?: number, version?: string, dataDir?: string|null,
  * }} options
  */
 export function createApi({
@@ -497,9 +560,11 @@ export function createApi({
   player = null,
   serverInfo = {},
   tickMs = DEFAULT_TICK_MS,
+  dataDir = null,
 } = {}) {
   if (!store) throw new Error('createApi 需要 store');
   const startedAtMs = Number(serverInfo.startedAtMs) || Date.now();
+  const xiaomiTts = dataDir ? createXiaomiTts({ dataDir }) : null;
   const runtimeCtx = { serverInfo, presence, tickMs };
 
   let scheduler = null;
@@ -546,6 +611,8 @@ export function createApi({
     { method: 'POST', parts: ['presence', 'leave'], handler: hPresenceLeave },
     { method: 'PATCH', parts: ['settings'], handler: hPatchSettings },
     { method: 'POST', parts: ['settings', 'pin'], handler: hSetPin },
+    { method: 'GET', parts: ['xiaomi', 'status'], handler: hXiaomiStatus },
+    { method: 'POST', parts: ['xiaomi', 'test'], handler: hXiaomiTest },
     { method: 'POST', parts: ['schedules'], handler: hCreateSchedule },
     { method: 'POST', parts: ['schedules', 'bulk'], handler: hBulkSchedules },
     { method: 'POST', parts: ['schedules', 'template'], handler: hTemplateSchedules },
@@ -691,6 +758,25 @@ export function createApi({
         throw badRequest('INVALID_FIELD', `${key} 必须为布尔值`);
       }
     }
+    if (Object.prototype.hasOwnProperty.call(patch, 'xiaomiTts')) {
+      const current = store.state.settings.xiaomiTts || {};
+      const raw = patch.xiaomiTts;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw badRequest('INVALID_FIELD', 'xiaomiTts 必须为对象');
+      }
+      const next = {
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : current.enabled === true,
+        dids: Array.isArray(raw.dids)
+          ? [...new Set(raw.dids.filter((id) => typeof id === 'string').map((id) => id.trim().slice(0, 80)).filter(Boolean))]
+          : Array.isArray(current.dids) ? [...current.dids] : [],
+        prefix: typeof raw.prefix === 'string' ? raw.prefix.slice(0, 20) : current.prefix || '',
+        suffix: typeof raw.suffix === 'string' ? raw.suffix.slice(0, 20) : current.suffix || '',
+      };
+      if (next.enabled && !(xiaomiTts && xiaomiTts.reload() && xiaomiTts.status().configured)) {
+        throw badRequest('XIAOMI_NOT_CONFIGURED', '尚未导入小米账号：请先在服务器上运行 node tools/xiaomi-auth.js', 400);
+      }
+      patch.xiaomiTts = next;
+    }
     store.update((state) => {
       Object.assign(state.settings, patch);
     }, { reason: 'mutation' });
@@ -721,6 +807,48 @@ export function createApi({
       draft.settings.pinHash = pin ? hashPin(pin) : '';
     }, { reason: 'mutation' });
     sendJson(res, 200, snapshot());
+  }
+
+  /* ---- 小爱云端语音播报 ---- */
+
+  function xiaomiStatusSnapshot() {
+    if (xiaomiTts) {
+      try {
+        xiaomiTts.reload();
+      } catch {
+        /* 配置损坏时保持未配置状态 */
+      }
+    }
+    const status = xiaomiTts
+      ? xiaomiTts.status()
+      : { configured: false, attached: false, devices: [], importedAt: '', lastAt: '', lastError: '', lastResults: [] };
+    return { ...status, settings: store.state.settings.xiaomiTts || {} };
+  }
+
+  function hXiaomiStatus(req, res) {
+    sendJson(res, 200, xiaomiStatusSnapshot());
+  }
+
+  async function hXiaomiTest(req, res) {
+    const body = await readJson(req);
+    const text = typeof body.text === 'string' && body.text.trim()
+      ? body.text.trim().slice(0, 120)
+      : '语音播报测试';
+    if (!xiaomiTts || !xiaomiTts.reload() || !xiaomiTts.status().configured) {
+      throw badRequest('XIAOMI_NOT_CONFIGURED', '尚未导入小米账号：请先在服务器上运行 node tools/xiaomi-auth.js', 400);
+    }
+    const ttsSettings = store.state.settings.xiaomiTts || {};
+    const result = await xiaomiTts.announce(text, { dids: ttsSettings.dids });
+    logEntry({
+      type: 'play',
+      level: result.ok ? 'info' : 'warn',
+      result: result.ok ? 'ok' : 'fail',
+      title: '语音播报测试',
+      detail: result.detail,
+      source: 'manual',
+    });
+    store.commit({ reason: 'mutation' });
+    sendJson(res, 200, result);
   }
 
   /* ---- 作息表 ---- */
@@ -1309,6 +1437,7 @@ export function createApi({
     scheduler = createScheduler({
       store,
       player,
+      xiaomiTts,
       onChange,
       tickMs: customTickMs,
     });

@@ -19,6 +19,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | 🔄 实时同步 | Windows 和 Android 通过 SSE 长连接实时联动，改一处全部端立即刷新，倒计时以服务器时间为准 |
 | 🔇 全局静音 / 模拟 | 静音：到点记录日志但不发声；模拟模式：完全不发包，只走流程，适合演示和排错 |
 | 🖥️ 本机声卡兜底 | 音箱不可达时，可回退到服务器电脑自己的声卡播放（`localFallback`） |
+| 🗣️ 小爱语音播报（可选） | 不支持 DLNA 的小爱音箱，可通过小米云端在打铃时**朗读日程名**（需联网，默认关闭），见 [docs/xiaomi-tts.md](docs/xiaomi-tts.md) |
 | 🔐 PIN 保护 | 可选设置 4–8 位数字 PIN，防止学生误改作息表；开启后打开中控台就需要输入 PIN（查看与修改都受保护）；未设置时全部开放 |
 | 💾 备份恢复 | 设置页一键导出 / 导入 JSON，数据全部在本机 `data/` 目录，可整体拷贝迁移 |
 
@@ -135,12 +136,14 @@ timemane/
 │  ├─ store.js                状态读写（原子写入）
 │  ├─ auth.js / sse.js / presence.js / net.js
 │  ├─ core/                   纯逻辑：状态模型、日程计算、铃声目录
-│  └─ player/                 播放编排、SSDP 发现、DLNA、本机播放
+│  ├─ player/                 播放编排、SSDP 发现、DLNA、本机播放
+│  └─ xiaomi/                 可选：小爱云端语音播报（云接口签名、TTS 编排）
 ├─ test/                      node:test 单元/集成测试
-├─ tools/                     铃声/图标构建、示例数据、冒烟测试与截图脚本（开发用）
+├─ tools/                     铃声/图标构建、示例数据、冒烟测试、截图与小米账号导入脚本
 └─ docs/                      细分文档
    ├─ usage.md                使用手册：首次配置、日常操作、场景速查
    ├─ xiaoai-dlna.md          小爱音箱 DLNA 原理、型号、排查
+   ├─ xiaomi-tts.md           不支持 DLNA 时的云端语音播报（可选）
    ├─ android.md              Android / PWA / Termux
    ├─ windows-deploy.md       Windows 安装、防火墙、自启、改端口
    ├─ faq.md                  常见问题
@@ -175,6 +178,7 @@ timemane/
 | 文档 | 适合谁 | 内容 |
 | --- | --- | --- |
 | [docs/usage.md](docs/usage.md) | 第一次使用的老师 | 10 分钟上线、首次配置逐步操作、日常使用、按场景查操作、定期检查清单 |
+| [docs/xiaomi-tts.md](docs/xiaomi-tts.md) | 小爱不支持 DLNA 的老师 | 云端语音播报的账号准备、启用步骤、限制与排错 |
 | [docs/windows-deploy.md](docs/windows-deploy.md) | 电教/总务老师 | Node 安装、双击启动、防火墙（TCP 8787 / SSDP UDP 1900）、固定 IP、开机自启、数据目录、改端口 |
 | [docs/android.md](docs/android.md) | 手机使用者 | 浏览器访问、添加到主屏幕、PWA 能力边界、Termux 运行服务器、常见问题 |
 | [docs/xiaoai-dlna.md](docs/xiaoai-dlna.md) | 管音箱的老师 | DLNA 原理、开启步骤、支持型号表、发现失败排查、不支持 DLNA 的替代方案 |
@@ -189,6 +193,7 @@ timemane/
 | --- | --- |
 | 到点了但音箱没声音 | [faq.md 第 1 节 · 无声音](docs/faq.md) |
 | 「发现音箱」找不到设备 | [faq.md 第 2 节](docs/faq.md) 和 [xiaoai-dlna.md 排查章节](docs/xiaoai-dlna.md) |
+| 小爱不支持 DLNA，想让它到点出声 | [xiaoai-dlna.md · 方案 F](docs/xiaoai-dlna.md) 或 [xiaomi-tts.md](docs/xiaomi-tts.md)（语音播报，非铃声） |
 | 倒计时不动 / 手机和电脑不同步 | [faq.md 第 3 节](docs/faq.md) |
 | 服务器重启后错过的铃声补播了 | [faq.md 第 4 节 · 补播](docs/faq.md)（正常行为） |
 | 想只看日志不发声（演示/排错） | 设置里打开「全局静音」或「模拟模式」，见 [faq.md 第 5 节](docs/faq.md) |

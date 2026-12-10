@@ -39,6 +39,9 @@ export const id = 'settings';
 export const title = '设置';
 
 let healthRequested = false;
+/** 小爱语音播报状态（异步加载，成功后缓存） */
+let xiaomiStatusCache = null;
+let xiaomiStatusRequested = false;
 
 export function render(view, ctx) {
   const state = getState();
@@ -59,6 +62,23 @@ export function render(view, ctx) {
     });
   }
 
+  if (!xiaomiStatusCache && !xiaomiStatusRequested) {
+    xiaomiStatusRequested = true;
+    api.xiaomiStatus()
+      .then((data) => {
+        xiaomiStatusCache = data || null;
+        ctx.rerender();
+      })
+      .catch(() => {
+        /* 未配置或服务不可用时保持未配置状态 */
+        xiaomiStatusCache = { configured: false, devices: [], settings: settings.xiaomiTts || {} };
+        ctx.rerender();
+      })
+      .finally(() => {
+        xiaomiStatusRequested = false;
+      });
+  }
+
   view.append(
     pageHead({
       title: '设置',
@@ -68,6 +88,7 @@ export function render(view, ctx) {
       h('div', { class: 'settings-col' },
         schoolCard(settings, ctx),
         playbackCard(settings, ctx),
+        xiaomiTtsCard(settings, ctx),
         pinCard(settings, ctx),
       ),
       h('div', { class: 'settings-col' },
@@ -194,6 +215,177 @@ function playbackCard(settings, ctx) {
           onChange: (event) => patch('preferMp3', event.target.checked, '设置已保存'),
         }),
       ),
+    ],
+  });
+}
+
+/* --------------------------------------------- 小爱云端语音播报 */
+
+function xiaomiTtsCard(settings, ctx) {
+  const status = xiaomiStatusCache;
+  const tts = settings.xiaomiTts || {};
+  const configured = Boolean(status && status.configured);
+  const devices = status?.devices || [];
+
+  if (!configured) {
+    return card({
+      title: '小爱语音播报（云端）',
+      desc: '给不支持 DLNA 的小爱音箱用：到点让音箱朗读日程名称（需要服务器能上外网）',
+      iconName: 'speaker',
+      children: [
+        h('p', { class: 'muted small', text: '未检测到小米账号配置。请在服务器项目目录运行一次：' }),
+        h('p', { class: 'muted small' }, h('code', { text: 'node tools/xiaomi-auth.js --test' })),
+        h('p', {
+          class: 'muted small',
+          text: '它会读取 MiHome For Windows 的登录凭据，生成 data/xiaomi-tts.json，并让第一台在线音箱试说一句。完成后点「重新读取」。',
+        }),
+        h('div', { class: 'card-actions' },
+          h('button', {
+            class: 'btn btn-ghost btn-sm',
+            type: 'button',
+            onClick: () => {
+              xiaomiStatusCache = null;
+              xiaomiStatusRequested = false;
+              ctx.rerender();
+            },
+          }, icon('refresh', 15), '重新读取'),
+        ),
+        h('p', { class: 'muted small', text: '注意：这是语音播报，不是铃声；服务器断网时不会响。' }),
+      ],
+    });
+  }
+
+  const selected = new Set(Array.isArray(tts.dids) ? tts.dids : []);
+  let useAll = selected.size === 0;
+  const allCheckbox = h('input', { type: 'checkbox', class: 'checkbox', checked: useAll ? '' : null });
+  const deviceList = h('div', { class: 'form-section' },
+    h('div', { class: 'form-section-title', text: '播报到哪些音箱' }),
+    h('div', { class: 'skip-list' },
+      h('label', { class: 'skip-item' }, allCheckbox, h('span', { class: 'skip-name', text: '全部已配置音箱（默认）' })),
+      devices.map((device) => {
+        const checkbox = h('input', {
+          type: 'checkbox',
+          class: 'checkbox',
+          value: device.did,
+          checked: selected.has(device.did) ? '' : null,
+          disabled: useAll ? '' : null,
+        });
+        checkbox.addEventListener('change', () => {
+          if (checkbox.checked) selected.add(device.did);
+          else selected.delete(device.did);
+        });
+        return h('label', { class: 'skip-item' },
+          checkbox,
+          h('span', { class: 'skip-name', text: device.name || device.did }),
+          badge(device.online ? '在线' : '离线', device.online ? 'ok' : 'warn'),
+        );
+      }),
+    ),
+    devices.length ? null : h('p', { class: 'muted small', text: '配置文件里没有可用音箱，请重新运行 node tools/xiaomi-auth.js' }),
+  );
+
+  const syncDisabled = () => {
+    deviceList.querySelectorAll('input.checkbox[value]').forEach((input) => {
+      input.disabled = useAll;
+      if (useAll) input.checked = false;
+    });
+    if (!useAll) selected.clear();
+  };
+  allCheckbox.addEventListener('change', () => {
+    useAll = allCheckbox.checked;
+    syncDisabled();
+  });
+
+  const prefixInput = h('input', {
+    class: 'input',
+    type: 'text',
+    maxlength: '20',
+    value: tts.prefix || '',
+    placeholder: '例如：叮咚，',
+  });
+  const suffixInput = h('input', {
+    class: 'input',
+    type: 'text',
+    maxlength: '20',
+    value: tts.suffix || '',
+    placeholder: '例如：时间到了',
+  });
+
+  const enableSwitch = switchField({
+    label: '启用语音播报',
+    desc: '打铃时让音箱朗读「日程名称」；默认关闭',
+    checked: tts.enabled === true,
+    onChange: async (event) => {
+      const checked = event.target.checked;
+      try {
+        const res = await api.patchSettings({ xiaomiTts: { ...tts, enabled: checked } });
+        if (res?.state) applySnapshot(res, 'mutation');
+        if (xiaomiStatusCache) xiaomiStatusCache = { ...xiaomiStatusCache, settings: res?.state?.settings?.xiaomiTts };
+        toast(checked ? '已启用语音播报' : '已关闭语音播报', { type: checked ? 'success' : 'info' });
+      } catch (error) {
+        event.target.checked = !checked;
+        toastError(error);
+      }
+    },
+  });
+
+  const saveBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存播报设置');
+  saveBtn.addEventListener('click', async () => {
+    try {
+      const res = await api.patchSettings({
+        xiaomiTts: {
+          enabled: enableSwitch.querySelector('input').checked,
+          dids: useAll ? [] : [...selected],
+          prefix: prefixInput.value.trim(),
+          suffix: suffixInput.value.trim(),
+        },
+      });
+      if (res?.state) applySnapshot(res, 'mutation');
+      if (xiaomiStatusCache) xiaomiStatusCache = { ...xiaomiStatusCache, settings: res?.state?.settings?.xiaomiTts };
+      toast('语音播报设置已保存', { type: 'success' });
+    } catch (error) {
+      toastError(error);
+    }
+  });
+
+  const testBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('volume', 15), '测试播报');
+  testBtn.addEventListener('click', async () => {
+    try {
+      setBusy(testBtn, true);
+      const res = await api.xiaomiTest('语音播报测试，收到请回答');
+      if (res?.ok) toast('已发送，音箱应该会说话', { type: 'success' });
+      else toast('播报失败', { type: 'error', detail: res?.detail || '请检查日志' });
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(testBtn, false);
+    }
+  });
+
+  const lastInfo = status.lastAt
+    ? `上次播报：${fmtRelative(status.lastAt, serverNow())}${status.lastError ? ` · ${status.lastError}` : ''}`
+    : '尚未播报过';
+
+  return card({
+    title: '小爱语音播报（云端）',
+    desc: '给不支持 DLNA 的小爱音箱用：到点让音箱朗读日程名称（需要外网）',
+    iconName: 'speaker',
+    children: [
+      h('div', { class: 'form-section-head' },
+        badge(`已导入 ${devices.length} 台音箱`, 'ok'),
+        h('span', { class: 'muted small', text: lastInfo }),
+      ),
+      enableSwitch,
+      deviceList,
+      h('div', { class: 'form-grid' },
+        formRow({ label: '播报前缀', control: prefixInput, hint: '可留空；例如「叮咚，」' }),
+        formRow({ label: '播报后缀', control: suffixInput, hint: '可留空；例如「时间到了」' }),
+      ),
+      h('div', { class: 'card-actions right' }, saveBtn, testBtn),
+      h('p', {
+        class: 'muted small',
+        text: '说明：语音播报不是铃声；依赖公网与小米账号，断网时不会响。账号令牌保存在 data/xiaomi-tts.json，请勿外传。',
+      }),
     ],
   });
 }
