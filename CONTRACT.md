@@ -375,13 +375,13 @@ player.discover({ timeoutMs })
    - 今日时间轴：按时序列出今天全部条目（已播/待播/已跳过；调休日显示说明），每项可「立即播放」。
    - 快捷操作：手动播放（选铃声）、全部停止、音量滑杆（作用于所有音箱）、静音开关、试听（浏览器本地）。
    - 播放中状态条：正在播放的铃声/目标音箱/剩余时间/停止按钮。
-   - 若 `runtime.speakers` 无在线音箱，显示引导卡片（去发现音箱 / 开启模拟模式）。
+   - 若 `runtime.speakers` 无在线音箱，显示引导卡片（去发现音箱 / 开启模拟模式）；**无音箱且 `settings.localFallback` 开启时**，改为显示「到点用本机声卡播放」提示卡：含「测试本机出声」（走 `POST /api/play`，无音箱时服务端本机兜底）、去发现音箱、去设置，并附 `tools\autostart.bat` / `tools\doctor.bat` 提示。
 3. **作息表 Schedules**：列表/表格（时间、名称、星期、铃声、目标、音量、启用），支持新增/编辑（弹窗：时间选择、星期多选、铃声下拉+试听、目标多选、音量滑块、类型、备注）、删除、单条启停、**行内快速调整**（点时间可输入或 ±1/±5/±10 分钟；点铃声弹出可试听的铃声选择器并即时生效；点音量弹出滑杆，可「跟随全局」或单独设置）、**批量操作**（启停/换铃声/设音量/删除/整体平移分钟，平移支持快捷档位）；「从模板生成」按钮（小学/初中/高中）；键盘可操作（Enter 保存、Esc 取消）。
 4. **铃声库 Bells**：内置/自定义铃声卡片（名称、类型、时长、使用情况、试听、在音箱试播）；每张卡片有「**适用于**」入口（按钮显示已用于 N 条日程）与右上角 `⋯` 菜单（适用于日程 / 本机试听 / 音箱试播 / 重命名 / 删除）——「适用于…」弹窗可搜索 + 按类型筛选日程并勾选，应用即通过 `POST /api/schedules/bulk`（`action:"bell"`）批量生效；已在用该铃声的日程锁定勾选。上传自定义音频（拖拽/选择文件，显示上传进度与错误），重命名、删除（引用中给出提示）。
 5. **音箱 Speakers**：`发现音箱`（SSDP，带 loading 与结果列表，一键添加）、手动添加（IP + 端口，探测成功再保存）、每个音箱卡片（在线状态、模型、地址、位置、启用开关、单独音量、测试播放、删除、重命名）；显示「如何开启小爱 DLNA」帮助入口（文案见 docs）。
 6. **日历 Calendar**：月历视图，标记调休/假日，点击日期添加覆盖（假日/调休上班/自定义：跳过某些日程 + 额外铃声），学期起止日期；今日生效说明。
 7. **日志 Logs**：按时间倒序列出（类型、结果色标、详情、来源），筛选（全部/打铃/错误），清空。
-8. **设置 Settings**：学校名、默认音量、静音、模拟模式、本机兜底、自动发现、优先 mp3、外观主题（浅色/深色/跟随系统）、PIN 设置/取消、备份导出（下载 JSON）、导入（选择 JSON）、关于（版本/服务器信息）；显示服务器时间与局域网地址，方便手机输入。
+8. **设置 Settings**：学校名、默认音量、静音、模拟模式、本机兜底（含「测试本机出声」按钮，走 `POST /api/play`，无音箱时由服务端本机声卡兜底；与浏览器「本机试听」不是一回事）、自动发现、优先 mp3、外观主题（浅色/深色/跟随系统）、PIN 设置/取消、备份导出（下载 JSON）、导入（选择 JSON）、关于（版本/服务器信息）；显示服务器时间与局域网地址，方便手机输入。
 9. **实时喊话 Talk**：手机当麦克风 → 服务器 WebSocket 转发 → 电脑播放端窗口用本机声卡实时播放。页面包含：电脑播放端卡片（打开独立小窗口 `/player.html`、播放端在线数、HTTPS 状态）、手机说话卡片（开始/停止说话、电平条、计时、已发送帧数、麦克风权限/HTTPS 提示）、使用步骤说明；非 HTTPS 页面显示「改用 https://IP:8443」的操作提示；同一时间仅一台手机说话。
 10. **联动**：SSE 保持连接；断线显示「同步中…」并自动重连；收到 state 全量刷新渲染；操作后局部 loading 直至快照返回；本地时钟每秒刷新倒计时（用 `runtime.nowMs - Date.now()` 偏移）。
 
@@ -395,6 +395,7 @@ player.discover({ timeoutMs })
 - 快捷调节：顶栏音量面板常驻（点击展开，点外部 / Esc 关闭，重渲染后保持展开）；作息表行内快捷入口复用 `openPopover` 浮层；浮层 `z-index` 必须低于模态框；试听统一走 `auditionBell(bell, { volume })`，按「日程音量 → 全局音量」播放；音量 `null` 语义 = 跟随全局。
 - 实时喊话：采集用 `getUserMedia` + AudioWorklet（回退 ScriptProcessor），发送 16kHz/16bit 单声道 30ms PCM；播放端用 WebAudio 按 120ms 抖动缓冲排程播放（`src` 端 `public/js/talk-client.js`）；离开页面（hash 变化/pagehide）必须停止麦克风、关闭 WS、释放 Wake Lock；页面重渲染不得中断正在进行的说话（状态放模块级）。
 - 铃声库：「适用于…」弹窗只能**新增**使用该铃声的日程（已在用的锁定，取消请到作息表换铃），应用走 `POST /api/schedules/bulk` `{action:"bell", ids, bellId}`；卡片 `⋯` 菜单复用 `openPopover`。
+- 只用电脑打铃：`tools\autostart.bat` 在用户「启动」文件夹写入 `TimeMane 校园铃声中控台.lnk`（目标 `wscript.exe` + `tools\start-hidden.vbs`，静默后台启动，日志写 `data\server.log`）；不得使用「不管用户是否登录」的计划任务来跑本机声卡（Session 0 无音频）。`tools\doctor.bat` 只读体检（服务器/自启/自动登录/睡眠/声卡/配置/日志），不得修改系统设置；关闭睡眠由 `tools\fix-sleep.bat` 在用户确认 UAC 后执行 `powercfg`。
 - 代码注释用中文。
 
 ## 11. 文档（`README.md` + `docs/`）要求
@@ -410,6 +411,7 @@ player.discover({ timeoutMs })
 7. `docs/usage.md`：老师视角使用手册：10 分钟上线、首次配置（设置/PIN/音箱/作息表模板/调休日历）、演练验收、日常操作、按场景查操作、定期检查清单与常见坑。
 8. `docs/xiaomi-tts.md`：小爱云端语音播报（可选通道）：适用型号、账号凭据准备、启用步骤、限制与排错。
 9. `docs/phone-talk.md`：实时喊话：原理与限制、HTTPS 证书生成（`tools/make-cert.bat`）、播放端使用、手机访问、延迟/音质、排错表与安全说明。
+10. `docs/pc-only.md`：只用电脑打铃：方案对比（电脑声卡 / DLNA 音箱 / 小爱云端播报 / 闲置手机 / 蓝牙）、接线、防睡眠（`tools\fix-sleep.bat`）、开机自启与自动登录（`tools\autostart.bat`）、`tools\doctor.bat` 体检项目与「失效」排查表、维护命令。
 
 文档中链接真实可信（可引用小米官方帮助页等），命令与文件名必须和仓库一致。`.bat`/`.sh` 要能用（UTF-8、检测 node、提示地址）。
 
@@ -420,6 +422,7 @@ player.discover({ timeoutMs })
 - 集成测试（backend）：启动临时端口 + 临时 DATA_DIR，覆盖：health、state、CRUD 日程、bulk shift/bell/volume、模板、上传铃声、日志、备份、PIN 登录流程（错误/正确 token）、SSE 至少收到 hello 与一次 state。
 - 实时喊话集成测试：Node 内置 WebSocket 客户端模拟 talk/play，覆盖二进制音频转发、presence 状态、TALKER_BUSY、同 clientId 重连替换、PIN 开启后未授权 401 / 带 token 可连。
 - HTTPS：`tools/make-cert.ps1` 生成的证书（`data/certs/server.pfx`）能在 8443 端口启动 `https` 与 `wss`；无证书时服务照常启动且 `httpsReady=false`。
+- 只用电脑打铃：`tools\autostart.ps1`（安装/卸载/状态/停止）在 Windows PowerShell 5.1 下可运行，快捷方式指向 `tools\start-hidden.vbs`；`tools\doctor.ps1` 只读输出体检结果且不修改系统设置；`tools\fix-sleep.bat` 通过 UAC 自提权执行 `powercfg`。
 - 调度器单测（lead）：日历覆盖、周末/调休、skip/extra、fired 去重、宽限补播、next 跨天、时区本地时间正确。
 - 前端：Chrome 无报错打开（控制台 error 为空），主要流程手工可用；`/manifest.webmanifest` 与 `/sw.js` 可访问；移动端 375px 无横向滚动。
 - 所有 Agent 完成后在报告里列出：改动文件、运行过的命令与结果、未解决风险、给 lead 的集成注意事项。

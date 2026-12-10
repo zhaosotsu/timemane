@@ -723,7 +723,11 @@ function printBanner(instance, { mdns = null } = {}) {
     lines.push('  手机喊话：   未启用 HTTPS（手机麦克风需要 HTTPS：先运行 tools\\make-cert.ps1 再重启）');
   }
   lines.push(
-    `  音箱数量：   ${speakers.length} 台可用（DLNA ${dlnaCount} 台，本机声卡 ${localCount} 台）`,
+    speakers.length
+      ? `  音箱数量：   ${speakers.length} 台可用（DLNA ${dlnaCount} 台，本机声卡 ${localCount} 台）`
+      : state.settings.localFallback
+        ? '  音箱数量：   0 台可用 → 到点改用「本机声卡」播放（设置 → 播放与模式 可关）'
+        : '  音箱数量：   0 台可用，且本机声卡兜底已关闭 → 到点不会响（请在设置里打开兜底）',
     `  当前模式：   ${mode}`,
     `  数据目录：   ${instance.dataDir}`,
     '  提示：       手机浏览器若把 timemane.local 当成搜索词，请在地址末尾加 /',

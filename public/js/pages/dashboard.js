@@ -582,6 +582,38 @@ function speakerHintCard(state, runtime, ctx) {
     });
   }
   if (!speakers.length) {
+    if (settings.localFallback) {
+      const testBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('speaker', 15), '测试本机出声');
+      testBtn.addEventListener('click', async () => {
+        const bell = findBell(state, 'builtin-test') || (state.bells || []).find((item) => item.kind === 'builtin');
+        if (!bell) {
+          toast('铃声库里没有可用的测试音', { type: 'warn' });
+          return;
+        }
+        const res = await runAction(testBtn, () => api.play({ bellId: bell.id, targets: ['all'], name: '本机声卡测试' }));
+        if (!res) return;
+        if (res.state) applySnapshot(res, 'mutation');
+        toastResults(res.results, { successText: '测试音已发送到本机声卡' });
+      });
+      return card({
+        className: 'hint-card',
+        children: [
+          h('div', { class: 'hint-row' },
+            h('span', { class: 'hint-icon ok' }, icon('desktop', 22)),
+            h('div', { class: 'hint-text' },
+              h('strong', { text: '没有音箱：到点用本机声卡播放' }),
+              h('p', { text: '「本机声卡兜底」已开启，打铃会从服务器电脑的音频输出出声。请把音箱/功放接到电脑（耳机口 / HDMI / 蓝牙），并把系统音量调到合适位置。' }),
+            ),
+          ),
+          h('div', { class: 'hint-actions' },
+            testBtn,
+            h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onClick: () => ctx.navigate('speakers') }, icon('discover', 15), '去发现音箱'),
+            h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onClick: () => ctx.navigate('settings') }, icon('settings', 15), '去设置'),
+          ),
+          h('p', { class: 'muted small hint-footnote', text: '只用电脑打铃时：双击 tools\\autostart.bat 设开机自启，再运行 tools\\doctor.bat 体检电脑（睡眠 / 自启 / 声卡 / 日志）。' }),
+        ],
+      });
+    }
     return card({
       className: 'hint-card',
       children: [
@@ -615,7 +647,7 @@ function speakerHintCard(state, runtime, ctx) {
         h('span', { class: 'hint-icon danger' }, icon('offline', 22)),
         h('div', { class: 'hint-text' },
           h('strong', { text: '音箱当前不在线' }),
-          h('p', { text: `已添加 ${speakers.length} 个音箱，但暂无在线设备。请检查音箱电源、同一 WiFi，或重新发现。` }),
+          h('p', { text: `已添加 ${speakers.length} 个音箱，但暂无在线设备。请检查音箱电源、同一 WiFi，或重新发现。${settings.localFallback ? '（本机兜底已开启，到点会改用电脑声卡）' : ''}` }),
         ),
       ),
       h('div', { class: 'hint-actions' },

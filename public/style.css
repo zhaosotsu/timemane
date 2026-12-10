@@ -4832,3 +4832,38 @@ input[type="number"].input {
   }
 }
 
+
+/* ==================== 只用电脑打铃（本机声卡） ==================== */
+
+/* 设置页：本机声卡兜底 + 测试按钮 */
+.switch-extra {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 10px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.switch-list .switch-extra:last-child {
+  border-bottom: none;
+}
+.switch-extra .switch-field {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+.switch-extra-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-left: 2px;
+}
+.switch-extra-hint {
+  margin: 0;
+  line-height: 1.5;
+  max-width: 62ch;
+}
+/* 总览：本机声卡提示卡脚注 */
+.hint-footnote {
+  margin: 10px 0 0;
+  line-height: 1.55;
+}

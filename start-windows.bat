@@ -42,6 +42,7 @@ echo    - 手机必须和本机在同一个 WiFi，且用“手机访问”里�
 echo    - 好记地址 timemane.local 免记 IP，手机需 Android 12 及以上；浏览器当成搜索词时在末尾加 /
 echo    - 小爱音箱需先在「小爱音箱 App - 我的 - DLNA 音乐播放」打开开关。
 echo    - 手机实时喊话：先双击 tools\make-cert.bat 生成 HTTPS 证书，手机用 https://电脑IP:8443/#/talk
+echo    - 只用电脑打铃：双击 tools\autostart.bat 设开机自启、tools\fix-sleep.bat 关睡眠，tools\doctor.bat 一键体检
 echo    - 本窗口就是服务器，关闭窗口 = 停止打铃，请保持运行。
 echo.
 

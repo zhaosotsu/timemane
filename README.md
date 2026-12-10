@@ -20,7 +20,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | 🗓️ 调休日历 | 假日、调休上班、考试等特殊日期可单独设置：跳过某些日程，或临时追加额外铃声 |
 | 🔄 实时同步 | Windows 和 Android 通过 SSE 长连接实时联动，改一处全部端立即刷新，倒计时以服务器时间为准 |
 | 🔇 全局静音 / 模拟 | 静音：到点记录日志但不发声；模拟模式：完全不发包，只走流程，适合演示和排错 |
-| 🖥️ 本机声卡兜底 | 音箱不可达时，可回退到服务器电脑自己的声卡播放（`localFallback`） |
+| 🖥️ 本机声卡打铃 | 没有可用音箱时，到点直接用服务器电脑的声卡出声（`localFallback`）——只用一台电脑也能可靠打铃；配套 `tools\autostart.bat` 开机自启、`tools\doctor.bat` 一键体检、`tools\fix-sleep.bat` 关闭自动睡眠，见 [docs/pc-only.md](docs/pc-only.md) |
 | 🌐 好记地址 | 内置 mDNS 广播，同一 WiFi 下用 **<http://timemane.local>** 打开（Windows 与 Android 12+ 原生支持，免记 IP、免改 hosts/DNS；也可回到 IP 地址） |
 | 🎨 外观主题 | 默认浅色，可一键切换深色或跟随系统（顶栏太阳/月亮按钮、设置 → 外观），切换带平滑动效；手机、电脑可各自设置 |
 | 🗣️ 小爱语音播报（可选） | 不支持 DLNA 的小爱音箱，可通过小米云端在打铃时**朗读日程名**（需联网，默认关闭），见 [docs/xiaomi-tts.md](docs/xiaomi-tts.md) |
@@ -163,9 +163,10 @@ timemane/
 │  ├─ player/                 播放编排、SSDP 发现、DLNA、本机播放
 │  └─ xiaomi/                 可选：小爱云端语音播报（云接口签名、TTS 编排）
 ├─ test/                      node:test 单元/集成测试
-├─ tools/                     铃声/图标构建、示例数据、冒烟测试、截图、小米账号导入、HTTPS 证书生成
+├─ tools/                     构建/运维工具：铃声/图标构建、冒烟测试、截图、小米账号导入、HTTPS 证书、开机自启（autostart.bat）、电脑体检（doctor.bat）、关睡眠（fix-sleep.bat）
 └─ docs/                      细分文档
    ├─ usage.md                使用手册：首次配置、日常操作、场景速查
+   ├─ pc-only.md              只用电脑打铃：接线、防睡眠、开机自启、体检与失效排查
    ├─ xiaoai-dlna.md          小爱音箱 DLNA 原理、型号、排查
    ├─ xiaomi-tts.md           不支持 DLNA 时的云端语音播报（可选）
    ├─ phone-talk.md           手机实时喊话：证书、播放端、使用与排错
@@ -203,6 +204,7 @@ timemane/
 | 文档 | 适合谁 | 内容 |
 | --- | --- | --- |
 | [docs/usage.md](docs/usage.md) | 第一次使用的老师 | 10 分钟上线、首次配置逐步操作、日常使用、按场景查操作、定期检查清单 |
+| [docs/pc-only.md](docs/pc-only.md) | 小爱不能联动 / 只用电脑打铃 | 方案对比、音箱接线、防睡眠、开机自启与自动登录、`tools\doctor.bat` 体检、失效排查 |
 | [docs/xiaomi-tts.md](docs/xiaomi-tts.md) | 小爱不支持 DLNA 的老师 | 云端语音播报的账号准备、启用步骤、限制与排错 |
 | [docs/phone-talk.md](docs/phone-talk.md) | 想用手机喊话的老师 | 实时喊话原理、HTTPS 证书生成、播放端、使用步骤与排错 |
 | [docs/windows-deploy.md](docs/windows-deploy.md) | 电教/总务老师 | Node 安装、双击启动、防火墙（TCP 8787 / SSDP UDP 1900）、固定 IP、开机自启、数据目录、改端口 |
@@ -220,6 +222,7 @@ timemane/
 | 到点了但音箱没声音 | [faq.md 第 1 节 · 无声音](docs/faq.md) |
 | 「发现音箱」找不到设备 | [faq.md 第 2 节](docs/faq.md) 和 [xiaoai-dlna.md 排查章节](docs/xiaoai-dlna.md) |
 | 小爱不支持 DLNA，想让它到点出声 | [xiaoai-dlna.md · 方案 F](docs/xiaoai-dlna.md) 或 [xiaomi-tts.md](docs/xiaomi-tts.md)（语音播报，非铃声） |
+| 干脆只用电脑打铃 / 到点不响、重启后不响 | [pc-only.md](docs/pc-only.md)：先跑 `tools\doctor.bat` 体检，再 `tools\autostart.bat` + `tools\fix-sleep.bat` |
 | 倒计时不动 / 手机和电脑不同步 | [faq.md 第 3 节](docs/faq.md) |
 | 服务器重启后错过的铃声补播了 | [faq.md 第 4 节 · 补播](docs/faq.md)（正常行为） |
 | 想只看日志不发声（演示/排错） | 设置里打开「全局静音」或「模拟模式」，见 [faq.md 第 5 节](docs/faq.md) |

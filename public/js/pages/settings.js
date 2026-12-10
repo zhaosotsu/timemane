@@ -26,6 +26,7 @@ import {
   switchField,
   toast,
   toastError,
+  toastResults,
 } from '../ui.js';
 import {
   getClientId,
@@ -152,6 +153,25 @@ function schoolCard(settings, ctx) {
 
 /* -------------------------------------------------------------- 播放与模式 */
 
+/** 「测试本机出声」：走 /api/play；没有音箱时由本机声卡兜底播放 */
+function testPcAudioButton() {
+  const btn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('speaker', 15), '测试本机出声');
+  btn.addEventListener('click', async () => {
+    const state = getState();
+    const bells = state?.bells || [];
+    const bell = bells.find((item) => item.id === 'builtin-test') || bells.find((item) => item.kind === 'builtin');
+    if (!bell) {
+      toast('铃声库里没有可用的测试音', { type: 'warn' });
+      return;
+    }
+    const res = await runAction(btn, () => api.play({ bellId: bell.id, targets: ['all'], name: '本机声卡测试' }));
+    if (!res) return;
+    if (res.state) applySnapshot(res, 'mutation');
+    toastResults(res.results, { successText: '测试音已发送到本机声卡' });
+  });
+  return btn;
+}
+
 function playbackCard(settings, ctx) {
   async function patch(key, value, successText, tone = 'success') {
     try {
@@ -198,12 +218,19 @@ function playbackCard(settings, ctx) {
           checked: Boolean(settings.muteAll),
           onChange: (event) => patch('muteAll', event.target.checked, event.target.checked ? '已开启全局静音' : '已关闭全局静音', event.target.checked ? 'warn' : 'success'),
         }),
-        switchField({
-          label: '本机声卡兜底',
-          desc: '音箱不可达时用服务器本机音频输出',
-          checked: Boolean(settings.localFallback),
-          onChange: (event) => patch('localFallback', event.target.checked, '设置已保存'),
-        }),
+        h('div', { class: 'switch-extra' },
+          switchField({
+            label: '本机声卡兜底',
+            desc: '没有可用音箱时，用服务器电脑的音频输出打铃',
+            checked: Boolean(settings.localFallback),
+            onChange: (event) => patch('localFallback', event.target.checked, '设置已保存'),
+          }),
+          h('div', { class: 'switch-extra-actions' },
+            testPcAudioButton(),
+            h('span', { class: 'muted small switch-extra-hint', text: '走服务器声卡（不是浏览器试听）' }),
+          ),
+          h('p', { class: 'muted small switch-extra-hint', text: '只用电脑打铃时：先把系统音量调到合适位置；双击 tools\\autostart.bat 设开机自启，再运行 tools\\doctor.bat 体检（睡眠 / 自启 / 声卡 / 日志）。' }),
+        ),
         switchField({
           label: '启动时自动发现音箱',
           desc: '服务器启动后自动进行一次 SSDP 扫描',
