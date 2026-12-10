@@ -1,0 +1,507 @@
+/**
+ * 设置页
+ * 学校信息 / 播放与模式 / PIN 安全 / 备份导入导出 / 服务器信息 / 关于
+ */
+
+import {
+  h,
+  dateKey,
+  fmtClock,
+  fmtDateCN,
+  fmtDuration,
+  fmtRelative,
+  copyText,
+} from '../util.js';
+import { icon, platformIconName } from '../icons.js';
+import { api, token, downloadBackup } from '../api.js';
+import { getState, getRuntime, applySnapshot, store, serverNow, setHealth } from '../store.js';
+import {
+  badge,
+  card,
+  formRow,
+  openModal,
+  pageHead,
+  runAction,
+  setBusy,
+  switchField,
+  toast,
+  toastError,
+} from '../ui.js';
+import {
+  getClientId,
+  detectPlatform,
+  platformLabel,
+  detectClientName,
+} from '../presence.js';
+import { runtimeClients as runtimeClientsSafe } from '../model.js';
+
+export const id = 'settings';
+export const title = '设置';
+
+let healthRequested = false;
+
+export function render(view, ctx) {
+  const state = getState();
+  const runtime = getRuntime();
+  view.innerHTML = '';
+  if (!state) return;
+
+  const settings = state.settings || {};
+  const health = store.health;
+
+  if (!health && !healthRequested) {
+    healthRequested = true;
+    api.health().then((data) => {
+      if (data) setHealth(data);
+      ctx.rerender();
+    }).catch(() => {
+      healthRequested = false;
+    });
+  }
+
+  view.append(
+    pageHead({
+      title: '设置',
+      desc: '修改后立即生效并同步到所有在线中控台',
+    }),
+    h('div', { class: 'settings-columns' },
+      h('div', { class: 'settings-col' },
+        schoolCard(settings, ctx),
+        playbackCard(settings, ctx),
+        pinCard(settings, ctx),
+      ),
+      h('div', { class: 'settings-col' },
+        backupCard(ctx),
+        serverCard(state, runtime, health, ctx),
+        aboutCard(health),
+      ),
+    ),
+  );
+}
+
+/* ---------------------------------------------------------------- 学校信息 */
+
+function schoolCard(settings, ctx) {
+  const nameInput = h('input', {
+    class: 'input',
+    type: 'text',
+    maxlength: '30',
+    value: settings.schoolName || '',
+    placeholder: '例如：晨光实验学校',
+  });
+  const consoleInput = h('input', {
+    class: 'input',
+    type: 'text',
+    maxlength: '20',
+    value: settings.consoleName || '',
+    placeholder: '例如：总控台',
+  });
+  const saveBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存');
+  saveBtn.addEventListener('click', async () => {
+    const schoolName = nameInput.value.trim();
+    if (!schoolName) {
+      toast('学校名称不能为空', { type: 'warn' });
+      nameInput.focus();
+      return;
+    }
+    const res = await runAction(saveBtn, () => api.patchSettings({
+      schoolName,
+      consoleName: consoleInput.value.trim() || '总控台',
+    }));
+    if (!res) return;
+    if (res.state) applySnapshot(res, 'mutation');
+    toast('学校信息已保存', { type: 'success' });
+  });
+
+  return card({
+    title: '学校信息',
+    desc: '显示在总览顶部与手机端标题',
+    iconName: 'school',
+    children: [
+      h('div', { class: 'form-grid' },
+        formRow({ label: '学校名称', control: nameInput, required: true }),
+        formRow({ label: '中控台名称', control: consoleInput, hint: '例如「总控台」「广播室」' }),
+      ),
+      h('div', { class: 'card-actions right' }, saveBtn),
+    ],
+  });
+}
+
+/* -------------------------------------------------------------- 播放与模式 */
+
+function playbackCard(settings, ctx) {
+  async function patch(key, value, successText, tone = 'success') {
+    try {
+      const res = await api.patchSettings({ [key]: value });
+      if (res && res.state) applySnapshot(res, 'mutation');
+      if (successText) toast(successText, { type: tone });
+    } catch (error) {
+      toastError(error);
+      // 重新渲染以恢复真实状态
+      ctx.rerender();
+    }
+  }
+
+  const volumeValue = Number.isFinite(settings.defaultVolume) ? settings.defaultVolume : 60;
+  const volumeLabel = h('span', { class: 'range-value', text: `${volumeValue}%` });
+  const volumeInput = h('input', {
+    type: 'range',
+    class: 'range',
+    min: '0',
+    max: '100',
+    step: '1',
+    value: String(volumeValue),
+    'aria-label': '默认音量',
+    onInput: (event) => { volumeLabel.textContent = `${event.target.value}%`; },
+    onChange: (event) => patch('defaultVolume', Number(event.target.value), `默认音量已设为 ${event.target.value}%`),
+  });
+
+  return card({
+    title: '播放与模式',
+    desc: '控制打铃的发声方式与默认音量',
+    iconName: 'volume',
+    children: [
+      h('div', { class: 'volume-control settings-volume' }, icon('volume', 17), volumeInput, volumeLabel),
+      h('div', { class: 'switch-list' },
+        switchField({
+          label: '模拟模式',
+          desc: '只写日志不发声，用于演示与排错',
+          checked: Boolean(settings.dryRun),
+          onChange: (event) => patch('dryRun', event.target.checked, event.target.checked ? '已开启模拟模式' : '已关闭模拟模式', event.target.checked ? 'warn' : 'success'),
+        }),
+        switchField({
+          label: '全局静音',
+          desc: '到点不播放，但仍会记录日志',
+          checked: Boolean(settings.muteAll),
+          onChange: (event) => patch('muteAll', event.target.checked, event.target.checked ? '已开启全局静音' : '已关闭全局静音', event.target.checked ? 'warn' : 'success'),
+        }),
+        switchField({
+          label: '本机声卡兜底',
+          desc: '音箱不可达时用服务器本机音频输出',
+          checked: Boolean(settings.localFallback),
+          onChange: (event) => patch('localFallback', event.target.checked, '设置已保存'),
+        }),
+        switchField({
+          label: '启动时自动发现音箱',
+          desc: '服务器启动后自动进行一次 SSDP 扫描',
+          checked: settings.autoDiscover !== false,
+          onChange: (event) => patch('autoDiscover', event.target.checked, '设置已保存'),
+        }),
+        switchField({
+          label: '优先推送 mp3',
+          desc: '兼容性最好；关闭后部分设备可能尝试 wav',
+          checked: settings.preferMp3 !== false,
+          onChange: (event) => patch('preferMp3', event.target.checked, '设置已保存'),
+        }),
+      ),
+    ],
+  });
+}
+
+/* --------------------------------------------------------------------- PIN */
+
+function pinCard(settings, ctx) {
+  const pinEnabled = Boolean(settings.pinEnabled ?? store.auth.pinEnabled);
+  const currentInput = pinEnabled ? h('input', {
+    class: 'input',
+    type: 'password',
+    inputmode: 'numeric',
+    maxlength: '8',
+    placeholder: '当前 PIN',
+    autocomplete: 'current-password',
+  }) : null;
+  const newInput = h('input', {
+    class: 'input',
+    type: 'password',
+    inputmode: 'numeric',
+    maxlength: '8',
+    placeholder: '4–8 位数字',
+    autocomplete: 'new-password',
+  });
+  const confirmInput = h('input', {
+    class: 'input',
+    type: 'password',
+    inputmode: 'numeric',
+    maxlength: '8',
+    placeholder: '再次输入新 PIN',
+    autocomplete: 'new-password',
+  });
+  const saveBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('lock', 15), pinEnabled ? '修改 PIN' : '设置 PIN');
+  const cancelPinBtn = pinEnabled
+    ? h('button', { class: 'btn btn-danger btn-sm', type: 'button' }, icon('logout', 15), '取消 PIN')
+    : null;
+
+  saveBtn.addEventListener('click', async () => {
+    const pin = newInput.value.trim();
+    const confirm = confirmInput.value.trim();
+    if (!/^\d{4,8}$/.test(pin)) {
+      toast('PIN 必须是 4–8 位数字', { type: 'warn' });
+      newInput.focus();
+      return;
+    }
+    if (pin !== confirm) {
+      toast('两次输入的 PIN 不一致', { type: 'warn' });
+      confirmInput.focus();
+      return;
+    }
+    if (pinEnabled && !/^\d{4,8}$/.test(currentInput.value.trim())) {
+      toast('请输入当前 PIN', { type: 'warn' });
+      currentInput.focus();
+      return;
+    }
+    setBusy(saveBtn, true);
+    try {
+      const res = await api.setPin(pin, pinEnabled ? currentInput.value.trim() : undefined);
+      if (res && res.state) applySnapshot(res, 'mutation');
+      // PIN 变更后旧 token 失效，立即用新 PIN 重新登录
+      const loginRes = await api.login(pin);
+      if (loginRes && loginRes.token) {
+        token.set(loginRes.token);
+        store.auth = { pinEnabled: true, hasToken: true };
+      }
+      if (ctx.reconnectEvents) ctx.reconnectEvents();
+      toast(pinEnabled ? 'PIN 已更新' : 'PIN 已设置，下次打开需要输入', { type: 'success' });
+      ctx.rerender();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(saveBtn, false);
+    }
+  });
+
+  if (cancelPinBtn) {
+    cancelPinBtn.addEventListener('click', async () => {
+      const currentPin = currentInput.value.trim();
+      if (!/^\d{4,8}$/.test(currentPin)) {
+        toast('请先输入当前 PIN 再取消', { type: 'warn' });
+        currentInput.focus();
+        return;
+      }
+      setBusy(cancelPinBtn, true);
+      try {
+        const res = await api.setPin('', currentPin);
+        if (res && res.state) applySnapshot(res, 'mutation');
+        token.clear();
+        store.auth = { pinEnabled: false, hasToken: false };
+        if (ctx.reconnectEvents) ctx.reconnectEvents();
+        toast('PIN 已取消，局域网内打开即可直接使用', { type: 'warn' });
+        ctx.rerender();
+      } catch (error) {
+        toastError(error);
+      } finally {
+        setBusy(cancelPinBtn, false);
+      }
+    });
+  }
+
+  return card({
+    title: '访问安全（PIN）',
+    desc: 'PIN 只保存在服务器，不会下发到浏览器',
+    iconName: 'shield',
+    actions: [badge(pinEnabled ? '已启用 PIN' : '未设置 PIN', pinEnabled ? 'ok' : 'warn', pinEnabled ? 'lock' : 'warn')],
+    children: [
+      h('p', { class: 'muted small', text: pinEnabled
+        ? '已启用 PIN：打开中控台需输入 PIN 才能查看与操作。修改或取消 PIN 需要验证当前 PIN。'
+        : '建议在正式使用前设置 PIN，防止同一局域网内其他人误操作打铃。' }),
+      h('div', { class: 'form-grid' },
+        currentInput ? formRow({ label: '当前 PIN', control: currentInput }) : null,
+        h('div', { class: 'form-grid-2' },
+          formRow({ label: '新 PIN', control: newInput, hint: '4–8 位数字' }),
+          formRow({ label: '确认新 PIN', control: confirmInput }),
+        ),
+      ),
+      h('div', { class: 'card-actions right' }, saveBtn, cancelPinBtn),
+      h('p', { class: 'muted small', text: '忘记 PIN？可在服务器上删除 data/secret.txt 后重启服务端，再重新设置（会同时重置所有登录状态）。' }),
+    ],
+  });
+}
+
+/* ------------------------------------------------------------------ 备份 */
+
+function backupCard(ctx) {
+  const exportBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('download', 15), '导出备份');
+  exportBtn.addEventListener('click', async () => {
+    const res = await runAction(exportBtn, async () => {
+      const blob = await downloadBackup();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `timemane-backup-${dateKey(new Date())}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 2000);
+      return true;
+    });
+    if (res) toast('备份文件已开始下载', { type: 'success' });
+  });
+
+  const fileInput = h('input', {
+    type: 'file',
+    accept: 'application/json,.json',
+    hidden: true,
+    onChange: async (event) => {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = '';
+      if (!file) return;
+      await importBackupFile(file, ctx);
+    },
+  });
+  const importBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('upload', 15), '导入备份');
+  importBtn.addEventListener('click', () => fileInput.click());
+
+  return card({
+    title: '数据备份',
+    desc: '作息表、铃声、音箱、日历、日志与设置',
+    iconName: 'database',
+    children: [
+      h('p', { class: 'muted small', text: '备份为 JSON 文件，包含除 PIN 之外的全部数据。导入会整体替换当前数据，请谨慎操作。' }),
+      h('div', { class: 'backup-actions' }, exportBtn, importBtn, fileInput),
+    ],
+  });
+}
+
+async function importBackupFile(file, ctx) {
+  let parsed;
+  try {
+    const text = await file.text();
+    parsed = JSON.parse(text);
+  } catch {
+    toast('文件不是有效的 JSON', { type: 'error' });
+    return;
+  }
+  const backupState = parsed && parsed.state ? parsed.state : parsed;
+  if (!backupState || typeof backupState !== 'object' || !Array.isArray(backupState.schedules)) {
+    toast('备份文件格式不正确（缺少 schedules）', { type: 'error' });
+    return;
+  }
+  const ok = await openModal({
+    title: '确认导入备份',
+    size: 'sm',
+    content: h('div', { class: 'confirm-content' },
+      h('div', { class: 'confirm-icon warn' }, icon('warn', 24)),
+      h('div', { class: 'confirm-lines' },
+        h('p', { class: 'confirm-message', text: '导入将整体替换当前全部数据，确定继续吗？' }),
+        h('p', { class: 'confirm-detail', text: `文件：${file.name} · 作息表 ${backupState.schedules.length} 条` }),
+      ),
+    ),
+    actions: [
+      { label: '取消', variant: 'ghost' },
+      {
+        label: '确认导入',
+        variant: 'primary',
+        onClick: async () => {
+          try {
+            const res = await api.importBackup(backupState);
+            if (res && res.state) applySnapshot(res, 'mutation');
+            toast('备份已导入，数据已恢复', { type: 'success' });
+            if (ctx.reconnectEvents) ctx.reconnectEvents();
+            ctx.rerender();
+          } catch (error) {
+            toastError(error);
+          }
+        },
+      },
+    ],
+  });
+}
+
+/* ------------------------------------------------------------- 服务器信息 */
+
+function serverCard(state, runtime, health, ctx) {
+  const server = runtime?.server || {};
+  const lanIp = server.lanIp || '';
+  const port = server.port || 8787;
+  const lanUrl = lanIp ? `http://${lanIp}:${port}` : location.origin;
+  const localUrl = `http://127.0.0.1:${port}`;
+  const clients = runtimeClientsSafe(runtime);
+  const platform = detectPlatform();
+  const clientId = getClientId();
+
+  const lanInput = h('input', { class: 'input', type: 'text', readonly: '', value: lanUrl, 'aria-label': '局域网访问地址' });
+  const copyBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('copy', 15), '复制');
+  copyBtn.addEventListener('click', async () => {
+    const ok = await copyText(lanUrl);
+    toast(ok ? '局域网地址已复制' : '复制失败，请手动选择地址', { type: ok ? 'success' : 'warn' });
+  });
+
+  const refreshBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('refresh', 15), '刷新');
+  refreshBtn.addEventListener('click', async () => {
+    const res = await runAction(refreshBtn, () => api.health());
+    if (!res) return;
+    setHealth(res);
+    toast('服务器信息已刷新', { type: 'success' });
+  });
+
+  const infoRow = (iconName, label, value) => h('div', { class: 'info-row' },
+    h('span', { class: 'info-label' }, icon(iconName, 15), h('span', { text: label })),
+    h('span', { class: 'info-value', text: value || '—' }),
+  );
+  const serverClockRow = h('div', { class: 'info-row' },
+    h('span', { class: 'info-label' }, icon('clock', 15), h('span', { text: '服务器时间' })),
+    h('span', { class: 'info-value mono', dataset: { serverClock: '' }, text: (() => {
+      const d = new Date(serverNow());
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    })() }),
+  );
+
+  return card({
+    title: '服务器信息',
+    desc: '手机访问请在浏览器输入下方局域网地址',
+    iconName: 'server',
+    actions: [refreshBtn],
+    children: [
+      h('div', { class: 'lan-box' },
+        h('div', { class: 'lan-url' }, icon('wifi', 18), lanInput, copyBtn),
+        h('p', { class: 'muted small', text: `本机访问：${localUrl} · 手机需与电脑连接同一 WiFi` }),
+      ),
+      h('div', { class: 'info-grid' },
+        infoRow('server', '项目版本', `v${server.version || health?.version || '1.0.0'}`),
+        serverClockRow,
+        infoRow('settings', '运行时长', server.uptimeMs ? fmtDuration(server.uptimeMs) : health?.uptimeMs ? fmtDuration(health.uptimeMs) : '—'),
+        infoRow('desktop', '服务器系统', `${server.platform || '—'} · Node ${server.node || '—'}`),
+        infoRow('wifi', '局域网 IP', lanIp || '未检测到'),
+        infoRow('sync', '实时同步', store.sseStatus === 'online' ? '已连接（SSE）' : store.sseStatus === 'connecting' ? '同步中…' : '离线'),
+        infoRow('phone', '本机客户端', `${detectClientName()} · ${clientId.slice(0, 12)}`),
+      ),
+      h('div', { class: 'client-section' },
+        h('div', { class: 'client-section-title' }, icon('android', 15), '在线中控台设备'),
+        clients.length
+          ? h('div', { class: 'client-list' }, clients.map((client) => h('div', { class: 'client-row' },
+            h('span', { class: 'client-icon' }, icon(platformIconName(client.platform), 18)),
+            h('span', { class: 'client-info' },
+              h('span', { class: 'client-name', text: client.name || client.platform || '中控台' }),
+              h('span', { class: 'client-sub', text: `${platformLabel(client.platform)}${client.ip ? ` · ${client.ip}` : ''} · ${client.lastSeenAt ? fmtRelative(client.lastSeenAt, serverNow()) : '在线'}` }),
+            ),
+            (client.clientId || client.id) === clientId ? badge('本机', 'info') : badge('在线', 'ok'),
+          )))
+          : h('p', { class: 'muted small', text: '暂无其它在线设备' }),
+      ),
+    ],
+  });
+}
+
+/* ------------------------------------------------------------------ 关于 */
+
+function aboutCard(health) {
+  return card({
+    title: '关于 TimeMane',
+    iconName: 'info',
+    children: [
+      h('div', { class: 'about-brand' },
+        h('span', { class: 'about-logo' }, icon('bell', 22)),
+        h('div', {},
+          h('strong', { text: 'TimeMane 校园铃声中控台' }),
+          h('p', { class: 'muted small', text: `版本 v${health?.version || '1.0.0'} · 纯局域网运行，无云端依赖` }),
+        ),
+      ),
+      h('ul', { class: 'about-list' },
+        h('li', { text: '数据保存在服务器 data/state.json，浏览器不存储业务数据。' }),
+        h('li', { text: '手机可在浏览器菜单中「添加到主屏幕」，像 App 一样使用。' }),
+        h('li', { text: '定时打铃需要服务器保持运行，建议设置开机自启。' }),
+        h('li', { text: '所有铃声与界面资源均本地化，断网也能打开中控台界面。' }),
+      ),
+    ],
+  });
+}

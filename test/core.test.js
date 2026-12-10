@@ -1,0 +1,369 @@
+/**
+ * 核心逻辑单测：调度器 + 状态归一化
+ * 运行：node --test test/
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  buildDayPlan,
+  dateKey,
+  dueItems,
+  markFired,
+  minutesToTime,
+  nextOccurrences,
+  parseTimeToMinutes,
+  pruneFired,
+  shiftTime,
+  todayPlan,
+  weekdayOf,
+} from '../src/core/scheduler.js';
+import {
+  buildTemplateSchedules,
+  createState,
+  normalizeState,
+  toClientState,
+  WEEKDAY_LABELS,
+} from '../src/core/state.js';
+import { BUILTIN_BELLS } from '../src/core/catalog.js';
+
+/* ------------------------------------------------------------------ */
+/* 测试夹具                                                            */
+/* ------------------------------------------------------------------ */
+
+function makeState(overrides = {}) {
+  const state = createState();
+  state.schedules = [
+    {
+      id: 'sched-class',
+      name: '第一节课',
+      time: '08:00',
+      days: [1, 2, 3, 4, 5],
+      bellId: 'builtin-class',
+      type: 'class',
+      enabled: true,
+      targets: ['all'],
+      volume: null,
+      remark: '',
+    },
+    {
+      id: 'sched-break',
+      name: '第一节课下课',
+      time: '08:45',
+      days: [1, 2, 3, 4, 5],
+      bellId: 'builtin-break',
+      type: 'break',
+      enabled: true,
+      targets: ['all'],
+      volume: null,
+      remark: '',
+    },
+    {
+      id: 'sched-off',
+      name: '停用日程',
+      time: '09:00',
+      days: [1, 2, 3, 4, 5],
+      bellId: 'builtin-notice',
+      type: 'notice',
+      enabled: false,
+      targets: ['all'],
+      volume: null,
+      remark: '',
+    },
+  ];
+  state.speakers = [
+    {
+      id: 'spk-a',
+      name: '走廊音箱',
+      protocol: 'dlna',
+      host: '192.168.1.20',
+      port: 9999,
+      enabled: true,
+      volume: null,
+    },
+  ];
+  Object.assign(state, overrides);
+  return state;
+}
+
+/** 2026-12-10 是周四 */
+const THU = (h = 8, m = 0, s = 0) => new Date(2026, 11, 10, h, m, s, 0);
+/** 2026-12-12 是周六 */
+const SAT = (h = 8, m = 0) => new Date(2026, 11, 12, h, m, 0, 0);
+
+/** 本地日期键（测试用，动态避免时间漂移） */
+function keyOf(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate(),
+  ).padStart(2, '0')}`;
+}
+function todayKey() {
+  return keyOf(new Date());
+}
+function futureKey() {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() + 1);
+  return keyOf(d);
+}
+
+/* ------------------------------------------------------------------ */
+/* 基础工具                                                            */
+/* ------------------------------------------------------------------ */
+
+test('日期与时间基础函数', () => {
+  assert.equal(weekdayOf(THU()), 4);
+  assert.equal(WEEKDAY_LABELS[4], '周四');
+  assert.equal(weekdayOf(SAT()), 6);
+  assert.equal(weekdayOf(new Date(2026, 11, 13)), 7); // 周日
+  assert.equal(dateKey(THU()), '2026-12-10');
+  assert.equal(parseTimeToMinutes('08:05'), 485);
+  assert.equal(parseTimeToMinutes('8:5'), 485);
+  assert.equal(parseTimeToMinutes('24:00'), null);
+  assert.equal(parseTimeToMinutes('abc'), null);
+  assert.equal(minutesToTime(485), '08:05');
+});
+
+test('时间平移：正常 / 越界', () => {
+  assert.equal(shiftTime('08:00', 10), '08:10');
+  assert.equal(shiftTime('08:05', -10), '07:55');
+  assert.equal(shiftTime('00:05', -10), null);
+  assert.equal(shiftTime('23:55', 10), null);
+});
+
+/* ------------------------------------------------------------------ */
+/* 日历语义                                                            */
+/* ------------------------------------------------------------------ */
+
+test('工作日执行常规铃声', () => {
+  const state = makeState();
+  const plan = buildDayPlan(state, THU());
+  assert.equal(plan.dayType, 'school');
+  const names = plan.items.map((i) => i.name);
+  assert.deepEqual(names, ['第一节课', '第一节课下课', '停用日程']);
+  assert.equal(plan.items[2].enabled, false);
+});
+
+test('周末不执行常规铃声', () => {
+  const state = makeState();
+  const plan = buildDayPlan(state, SAT());
+  assert.equal(plan.dayType, 'weekend');
+  assert.deepEqual(plan.items, []);
+  assert.ok(plan.notes.some((n) => n.includes('周末')));
+});
+
+test('假日覆盖：常规不执行，额外铃声执行', () => {
+  const state = makeState();
+  state.calendar.overrides = [
+    {
+      date: '2026-12-10',
+      kind: 'holiday',
+      name: '校庆',
+      skip: [],
+      extra: [{ time: '10:00', bellId: 'builtin-notice', name: '校庆提示', targets: ['all'] }],
+    },
+  ];
+  const plan = buildDayPlan(state, THU());
+  assert.equal(plan.dayType, 'holiday');
+  assert.equal(plan.items.length, 1);
+  assert.equal(plan.items[0].name, '校庆提示');
+  assert.equal(plan.items[0].key, 'override:2026-12-10:0');
+  assert.ok(plan.notes.some((n) => n.includes('校庆')));
+});
+
+test('调休上班：周六按工作日执行', () => {
+  const state = makeState();
+  state.calendar.overrides = [{ date: '2026-12-12', kind: 'workday', name: '调休上班', skip: [], extra: [] }];
+  const plan = buildDayPlan(state, SAT());
+  assert.equal(plan.dayType, 'school');
+  assert.equal(plan.items.length, 3);
+});
+
+test('自定义覆盖：跳过指定日程并追加临时铃声', () => {
+  const state = makeState();
+  state.calendar.overrides = [
+    {
+      date: '2026-12-10',
+      kind: 'custom',
+      name: '期末考试',
+      skip: ['sched-break'],
+      extra: [{ time: '09:00', bellId: 'builtin-pre', name: '考试开始', targets: ['all'] }],
+    },
+  ];
+  const plan = buildDayPlan(state, THU());
+  const names = plan.items.map((i) => i.name);
+  assert.deepEqual(names, ['第一节课', '考试开始', '停用日程']);
+  assert.equal(plan.override.name, '期末考试');
+});
+
+/* ------------------------------------------------------------------ */
+/* 到点判定与去重                                                      */
+/* ------------------------------------------------------------------ */
+
+test('到点判定：准点 / 宽限补播 / 超出宽限 / 提前', () => {
+  const state = makeState();
+  assert.equal(dueItems(state, THU(8, 0, 0)).length, 1);
+  assert.equal(dueItems(state, THU(8, 1, 20)).length, 1);
+  assert.equal(dueItems(state, THU(8, 1, 20))[0].late, true);
+  assert.equal(dueItems(state, THU(8, 1, 31)).length, 0);
+  assert.equal(dueItems(state, THU(7, 59, 59)).length, 0);
+});
+
+test('触发后当天不再重复（fired 去重）', () => {
+  const state = makeState();
+  const due = dueItems(state, THU(8, 0, 0));
+  assert.equal(due.length, 1);
+  markFired(state, due[0].date, due[0].key);
+  assert.equal(dueItems(state, THU(8, 0, 0)).length, 0);
+  assert.equal(dueItems(state, THU(8, 1, 0)).length, 0);
+  assert.deepEqual(state.runtime.fired['2026-12-10'], ['schedule:sched-class']);
+});
+
+test('停用日程不会被触发', () => {
+  const state = makeState();
+  assert.equal(dueItems(state, THU(9, 0, 0)).length, 0);
+});
+
+test('fired 记录裁剪到最近 14 天', () => {
+  const state = makeState();
+  state.runtime.fired = {
+    '2025-01-01': ['schedule:old'],
+    '2026-12-09': ['schedule:yesterday'],
+    '2026-12-10': ['schedule:today'],
+  };
+  pruneFired(state, '2026-12-10');
+  assert.equal(state.runtime.fired['2025-01-01'], undefined);
+  assert.ok(state.runtime.fired['2026-12-09']);
+  assert.ok(state.runtime.fired['2026-12-10']);
+});
+
+/* ------------------------------------------------------------------ */
+/* 下次铃声                                                            */
+/* ------------------------------------------------------------------ */
+
+test('下次铃声：跳过当日已触发与已过去，跨天跳过周末', () => {
+  const state = makeState();
+  markFired(state, '2026-12-10', 'schedule:sched-class');
+
+  const afterClass = nextOccurrences(state, THU(8, 0, 5), 1)[0];
+  assert.equal(afterClass.name, '第一节课下课');
+  assert.equal(afterClass.atMs > THU(8, 0, 5).getTime(), true);
+
+  // 周五最后一节课之后 → 下一条应为周一 08:00（跳过周六周日）
+  const friday = new Date(2026, 11, 11, 18, 0, 0);
+  const next = nextOccurrences(state, friday, 1)[0];
+  assert.equal(next.name, '第一节课');
+  assert.equal(next.date, '2026-12-14');
+  assert.equal(next.weekdayLabel, '周一');
+});
+
+test('下次铃声：跨周末调休上班可命中', () => {
+  const state = makeState();
+  state.calendar.overrides = [{ date: '2026-12-12', kind: 'workday', name: '调休', skip: [], extra: [] }];
+  const friday = new Date(2026, 11, 11, 18, 0, 0);
+  const next = nextOccurrences(state, friday, 1)[0];
+  assert.equal(next.date, '2026-12-12');
+  assert.equal(next.name, '第一节课');
+});
+
+test('nextOccurrences 返回完整字段且 limit 生效', () => {
+  const state = makeState();
+  const list = nextOccurrences(state, THU(7, 0, 0), 5);
+  assert.equal(list.length, 5);
+  for (const item of list) {
+    assert.ok(item.key.startsWith('schedule:'));
+    assert.equal(typeof item.atMs, 'number');
+    assert.ok(item.inMs > 0);
+    assert.ok(item.bellName.length > 0);
+  }
+});
+
+test('今日计划包含统计信息', () => {
+  const state = makeState();
+  const plan = todayPlan(state, THU(8, 30, 0));
+  assert.equal(plan.nowMinutes, 510);
+  assert.equal(plan.totalEnabled, 2);
+  assert.equal(plan.firedCount, 0);
+});
+
+/* ------------------------------------------------------------------ */
+/* 状态归一化                                                          */
+/* ------------------------------------------------------------------ */
+
+test('normalizeState 修复非法数据', () => {
+  const raw = {
+    settings: { schoolName: 123, defaultVolume: 999, pinHash: 'x'.repeat(64), dryRun: 'yes' },
+    bells: [
+      { id: 'builtin-class', name: '我的上课铃' },
+      { id: 'bell-custom', name: '自定义', kind: 'upload', file: 'upload-a.mp3', durationMs: 1000 },
+      { id: 'bell-bad', kind: 'upload', file: '../etc/passwd' },
+    ],
+    speakers: [{ id: 'spk-a', name: '音箱', host: '192.168.1.9', port: '9999', enabled: 1 }],
+    schedules: [
+      { id: 's1', name: '正常', time: '8:0', days: [5, 1, 1, 9], bellId: 'builtin-class', targets: ['all'] },
+      { id: 's2', name: '非法时间', time: '25:00' },
+      { id: 's3', name: '坏铃声', time: '09:00', bellId: 'not-exist', type: 'class' },
+      { id: 's4', name: '坏目标', time: '10:00', bellId: 'builtin-notice', targets: ['spk-zzz'] },
+    ],
+    calendar: {
+      termStart: '2026-02-30',
+      overrides: [{ date: '2026-05-01', kind: 'holiday', skip: ['s9'], extra: [{ time: '10:00', bellId: 'builtin-notice' }] }],
+    },
+    logs: [{ at: '2026-12-10T00:00:00.000Z', title: 'x', result: 'bad' }],
+    runtime: { fired: { bad: [], [todayKey()]: ['schedule:s1'], [futureKey()]: ['x'] } },
+  };
+  const state = normalizeState(raw, BUILTIN_BELLS.map((b) => ({ id: b.id, name: b.name, kind: 'builtin', durationMs: b.durationMs, wav: b.wav, mp3: b.mp3 })));
+
+  assert.equal(state.settings.schoolName, '示范学校'); // 非法类型回落
+  assert.equal(state.settings.defaultVolume, 100); // 越界收敛
+  assert.equal(state.settings.dryRun, false);
+  assert.equal(state.bells.find((b) => b.id === 'builtin-class').name, '我的上课铃');
+  assert.ok(state.bells.some((b) => b.id === 'bell-custom'));
+  assert.ok(!state.bells.some((b) => b.id === 'bell-bad')); // 目录穿越被拒
+  assert.equal(state.speakers[0].port, 9999);
+  assert.equal(state.speakers[0].enabled, true);
+  assert.equal(state.schedules.length, 3); // s2 时间非法被丢弃
+  assert.deepEqual(state.schedules.find((s) => s.id === 's1').days, [1, 5]);
+  assert.equal(state.schedules.find((s) => s.id === 's3').bellId, 'builtin-class'); // 按类型回填
+  assert.deepEqual(state.schedules.find((s) => s.id === 's4').targets, ['all']);
+  assert.equal(state.calendar.termStart, ''); // 非法日期
+  assert.deepEqual(state.calendar.overrides[0].skip, []);
+  assert.equal(state.calendar.overrides[0].extra[0].bellId, 'builtin-notice');
+  assert.equal(state.logs[0].result, 'ok');
+  assert.deepEqual(Object.keys(state.runtime.fired).sort(), [todayKey()]);
+  assert.equal(state.runtime.playing, null);
+});
+
+test('toClientState 不泄露 pinHash 并附带 pinEnabled', () => {
+  const state = createState();
+  state.settings.pinHash = 'a'.repeat(64);
+  const client = toClientState(state);
+  assert.equal(client.settings.pinHash, undefined);
+  assert.equal(client.settings.pinEnabled, true);
+  assert.equal(client.runtime, undefined);
+  assert.equal(typeof client.version, 'number');
+});
+
+test('模板生成：小学/初中/高中日程合法且铃声存在', () => {
+  for (const key of ['primary', 'middle', 'high']) {
+    const rows = buildTemplateSchedules(key);
+    assert.ok(rows.length > 10);
+    for (const row of rows) {
+      assert.ok(parseTimeToMinutes(row.time) !== null);
+      assert.ok(BUILTIN_BELLS.some((b) => b.id === row.bellId));
+    }
+    const state = normalizeState({ ...createState(), schedules: rows });
+    assert.equal(state.schedules.length, rows.length);
+  }
+});
+
+test('normalize 后版本与排序稳定', () => {
+  const state = normalizeState({
+    version: 7,
+    schedules: [
+      { id: 's1', name: 'B', time: '09:00', bellId: 'builtin-notice' },
+      { id: 's2', name: 'A', time: '08:00', bellId: 'builtin-notice' },
+    ],
+  });
+  assert.equal(state.version, 7);
+  assert.deepEqual(state.schedules.map((s) => s.time), ['08:00', '09:00']);
+});

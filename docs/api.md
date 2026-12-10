@@ -1,0 +1,227 @@
+# HTTP 接口简表
+
+> 本文是 [CONTRACT.md](../CONTRACT.md) §7 的**精简速查版**，供二次开发、联调和排错使用。项目简介、快速开始与部署文档见 [README.md](../README.md)。
+> 接口、字段与行为**以 `CONTRACT.md` 为准**；若两者不一致，以契约为准并反馈维护者。
+>
+> 基地址：`http://<服务器IP>:8787`（本机 `http://127.0.0.1:8787`）。全部为 JSON、UTF-8。
+
+---
+
+## 一、鉴权
+
+| 情况 | 规则 |
+| --- | --- |
+| **未设置 PIN** | 所有接口开放，不需要任何请求头 |
+| **已设置 PIN** | 除 `GET /api/health`、`GET /api/auth`、`POST /api/login` 和静态文件外，所有 `/api/*` 需要鉴权 |
+| 普通请求 | 请求头 `X-Token: <token>`；GET 请求也可用查询参数 `?token=<token>` |
+| SSE | 必须用查询参数：`GET /api/events?token=<token>&clientId=<id>` |
+| 登录 | `POST /api/login` 请求体 `{ "pin": "1234" }`，成功返回 `{ token, pinEnabled: true }` |
+| 错误 PIN | `401 { "error": { "code": "BAD_PIN", "message": "PIN 错误" } }`，失败有频率限制（约 5 次/分钟） |
+
+- Token 由服务端用 `data/secret.txt` 中的随机密钥 + PIN 哈希派生，**不是明文 PIN**，可放在 `localStorage`。
+- 客户端拿到的状态里**没有** `settings.pinHash`，只有 `settings.pinEnabled: boolean`。
+
+---
+
+## 二、通用约定
+
+**成功响应**：
+
+- 读接口：`{ "state": {...}, "runtime": {...} }`（`runtime` 是服务端实时计算，不落盘）。
+- 写接口：返回**最新快照** `{ "state": {...}, "runtime": {...} }`（创建类可能为 `201`，并附带 `bell`/`created`/`affected` 等字段）。
+- 登录：`{ "token", "pinEnabled" }`。
+- 健康检查：`{ ok, name, version, uptimeMs, time }`。
+
+**失败响应**：HTTP 4xx/5xx + 统一格式：
+
+```json
+{ "error": { "code": "SNAKE_CASE", "message": "中文说明" } }
+```
+
+**错误码**统一为 `SNAKE_CASE`，契约明确的有：`BAD_PIN`（PIN 错误，401）、`BELL_IN_USE`（铃声被日程引用，409）；其余如 `UNAUTHORIZED`、`NOT_FOUND`、`BAD_REQUEST` 等按实际返回为准，`message` 为中文说明。
+
+---
+
+## 三、接口清单
+
+> 「鉴权」列：**免** = 始终开放；**需** = 设置了 PIN 后需要 `X-Token` 或 `?token=`（未设 PIN 时同样开放）。
+> 带 `:id` 的为路径参数。
+
+### 健康与登录
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| GET | `/api/health` | 健康检查，返回版本/运行时长/服务器时间 | 免 |
+| GET | `/api/auth` | 查询是否启用 PIN | 免 |
+| POST | `/api/login` | `{ pin }` → `{ token, pinEnabled }` | 免 |
+
+### 状态与实时
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| GET | `/api/state` | 全量快照 `{ state, runtime }` | 需 |
+| GET | `/api/events?token=&clientId=` | SSE 实时推送（见第五节） | 需（必须 `?token=`） |
+| POST | `/api/presence` | 在线设备心跳：`{ clientId, platform, name? }`，前端每 15 秒一次 | 需 |
+| POST | `/api/presence/leave` | 设备离线：`{ clientId }` | 需 |
+
+### 设置与 PIN
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| PATCH | `/api/settings` | 部分更新 `settings`（不允许写 `pinHash`） | 需 |
+| POST | `/api/settings/pin` | `{ pin, currentPin? }`；`pin: ""` 表示取消 PIN；设置时须 4–8 位数字 | 需 |
+
+### 作息表
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| POST | `/api/schedules` | 新增：`{ name, time, days, bellId, type?, enabled?, targets?, volume?, remark? }` | 需 |
+| PATCH | `/api/schedules/:id` | 部分更新（同上字段） | 需 |
+| DELETE | `/api/schedules/:id` | 删除 | 需 |
+| POST | `/api/schedules/bulk` | 批量：`{ action: "enable"\|"disable"\|"delete"\|"shift", ids?, minutes? }`；`shift` 平移时间（可为负） | 需 |
+| POST | `/api/schedules/template` | 从内置模板生成：`{ template: "primary"\|"middle"\|"high", replace? }` | 需 |
+
+### 铃声
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| POST | `/api/bells/upload?name=xxx.mp3` | 上传铃声（原始二进制 body，`Content-Type: audio/mpeg` 等；≤ 20 MB；支持 mp3/wav/m4a/ogg/flac） | 需 |
+| PATCH | `/api/bells/:id` | 重命名 `{ name }`（内置铃声只能改名） | 需 |
+| DELETE | `/api/bells/:id` | 删除自定义铃声；内置不可删；被日程引用时 `409 BELL_IN_USE` | 需 |
+
+### 音箱
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| POST | `/api/speakers/discover` | SSDP 扫描 `{ timeoutMs?: 2000 }`，**只返回不保存** | 需 |
+| POST | `/api/speakers/probe` | 手工探测 `{ host, port? }` 是否为 DLNA 渲染器 | 需 |
+| POST | `/api/speakers` | 添加：`{ id?, name, host, port?, descriptionUrl?, udn?, model?, location? }`；id 重复 → 409 | 需 |
+| PATCH | `/api/speakers/:id` | 更新 `{ name, location, enabled, volume }` | 需 |
+| DELETE | `/api/speakers/:id` | 删除，并从各日程 `targets` 中移除 | 需 |
+| POST | `/api/speakers/:id/check` | 探测在线状态，更新 `runtime` | 需 |
+| POST | `/api/speakers/:id/volume` | 直接改音箱音量 `{ volume }` | 需 |
+| POST | `/api/speakers/:id/test` | 播放测试音（内置 `builtin-test`） | 需 |
+| POST | `/api/play` | 手动播放：`{ bellId, targets?: ["all"]\|ids, volume?, name? }` | 需 |
+| POST | `/api/stop` | 停止：`{ targets? }` | 需 |
+| POST | `/api/volume` | 全局/目标音量：`{ volume, targets? }` | 需 |
+
+### 日历、日志、备份
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| PUT | `/api/calendar` | 整体替换 `{ termStart?, termEnd?, overrides? }`（会校验） | 需 |
+| GET | `/api/logs?limit=200` | 日志（倒序，最多 500 条） | 需 |
+| DELETE | `/api/logs` | 清空日志 | 需 |
+| GET | `/api/backup` | 导出备份 `{ exportedAt, version, state }`（不含 secret / pinHash） | 需 |
+| POST | `/api/backup` | 导入 `{ state }`，normalize 后**整体替换** | 需 |
+
+---
+
+## 四、音频与静态资源
+
+### 音频接口（**必须支持 Range**）
+
+小爱音箱等 DLNA 播放器会先发 `Range: bytes=0-` 请求做边下边播，所以音频接口必须支持 HTTP Range 与 `HEAD`：
+
+| 方法 | 路径 | 实际文件 | 说明 |
+| --- | --- | --- | --- |
+| GET / HEAD | `/audio/builtin/<file>` | `assets/bells/<file>` | 内置铃声；`Content-Type` 按扩展名（`.mp3` → `audio/mpeg`，`.wav` → `audio/wav`），支持 `Range: bytes=` |
+| GET / HEAD | `/audio/upload/<file>` | `data/bells/uploads/<file>` | 上传铃声；同样支持 Range |
+
+- 播放 URL 一律使用服务器**局域网 IP**（如 `http://192.168.1.106:8787/audio/builtin/builtin-class.mp3`），**不能**用 `127.0.0.1`。
+- 服务端优先推 mp3（`protocolInfo: http-get:*:audio/mpeg:*`），失败会尝试 wav 版本/空 metadata 重试（契约 §9.2）。
+
+### 其他静态资源
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/` | `public/index.html`（不缓存） |
+| GET | `/app.js`、`/style.css`、`/js/*.js` 等 | `public/` 下静态文件；带版本/hash 的可 `max-age=300` |
+| GET | `/manifest.webmanifest` | PWA 清单 |
+| GET | `/sw.js` | Service Worker |
+| GET | `/icons/*` | PWA 图标 |
+
+静态资源防目录穿越（拒绝 `..`），未找到返回 404。
+
+---
+
+## 五、SSE 实时推送
+
+```
+GET /api/events?token=<token>&clientId=<id>
+Content-Type: text/event-stream
+```
+
+| event | data | 时机 |
+| --- | --- | --- |
+| `hello` | `{ clientId, version, serverNow }` | 连接建立时 |
+| `state` | `{ state, runtime, reason: "mutation"\|"presence"\|"tick"\|"playing" }` | 任何状态变化：增删改、设备上下线、打铃 tick、播放开始/结束 |
+| `ping` | `{ t: <epochMs> }` | 每 15 秒保活 |
+
+- 断线由浏览器 `EventSource` 自动重连；重连后前端重新拉一次 `/api/state`。
+- 在线设备心跳每 15 秒；超过 60 秒没心跳会从 `runtime.clients` 移除并广播。
+
+---
+
+## 六、调用示例
+
+### 1. 健康检查（无需鉴权）
+
+```bat
+curl http://127.0.0.1:8787/api/health
+```
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:8787/api/health
+```
+
+### 2. 登录拿 Token
+
+```bat
+curl -X POST http://127.0.0.1:8787/api/login -H "Content-Type: application/json" -d "{\"pin\":\"1234\"}"
+```
+
+### 3. 带 Token 拿全量状态
+
+```bat
+curl http://127.0.0.1:8787/api/state -H "X-Token: <token>"
+```
+
+```powershell
+$t = (Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8787/api/login -ContentType 'application/json' -Body '{"pin":"1234"}').token
+Invoke-RestMethod -Uri http://127.0.0.1:8787/api/state -Headers @{ 'X-Token' = $t }
+```
+
+### 4. 发现音箱（不保存）
+
+```bat
+curl -X POST http://127.0.0.1:8787/api/speakers/discover -H "X-Token: <token>" -H "Content-Type: application/json" -d "{\"timeoutMs\":2000}"
+```
+
+### 5. 手动播放
+
+```bat
+curl -X POST http://127.0.0.1:8787/api/play -H "X-Token: <token>" -H "Content-Type: application/json" -d "{\"bellId\":\"builtin-class\",\"targets\":[\"all\"]}"
+```
+
+### 6. 上传铃声（二进制 body）
+
+```bat
+curl -X POST "http://127.0.0.1:8787/api/bells/upload?name=school-song.mp3" -H "X-Token: <token>" -H "Content-Type: audio/mpeg" --data-binary "@D:\bells\school-song.mp3"
+```
+
+---
+
+## 七、排错提示
+
+| 现象 | 可能原因 |
+| --- | --- |
+| `401 UNAUTHORIZED` | 没带 Token / Token 过期（服务器 secret 变了）/ 用了 `?token=` 但拼错 |
+| `401 BAD_PIN` | PIN 错；或 1 分钟内错太多次被限速，等 1 分钟 |
+| `404 NOT_FOUND` | id 不存在、路径拼错、静态文件不存在 |
+| `409 BELL_IN_USE` | 铃声仍被日程引用，先改日程再删 |
+| 上传返回 4xx | 文件超 20 MB / 格式不支持 / `name` 参数缺失（错误码以实际返回为准） |
+| SSE 一直连不上 | 浏览器要求带 `?token=`；反向代理需关闭响应缓冲 |
+| 播放返回 `ok` 但音箱不响 | 音箱音量/静音/被占用；或播放地址不是局域网 IP（检查服务器网卡） |
+
+> **调试建议**：先用 `curl`/`Invoke-RestMethod` 在**服务器本机**调通接口，再排查手机到服务器的网络。本机都调不通就是服务端问题。

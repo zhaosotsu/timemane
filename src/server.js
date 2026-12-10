@@ -1,0 +1,614 @@
+/**
+ * TimeMane 服务入口
+ * - 创建 HTTP 服务：/api/* 交给 api.js；静态资源与音频（Range/HEAD）在此处理
+ * - 作为主模块运行时自动启动（PORT 默认 8787，DATA_DIR 默认 <root>/data）
+ * - SIGINT/SIGTERM 优雅退出：停调度 → 关 SSE → flush state → close server
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+import { ASSETS_BELLS_DIR, loadBellCatalog, ROOT_DIR } from './core/catalog.js';
+import { createStore, addLog } from './store.js';
+import { createAuth } from './auth.js';
+import { createSseHub } from './sse.js';
+import { createPresence } from './presence.js';
+import { createPlayer } from './player/index.js';
+import { getLanIps, getPrimaryLanIp } from './net.js';
+import { createApi } from './api.js';
+
+const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.htm': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.m4a': 'audio/mp4',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.txt': 'text/plain; charset=utf-8',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+};
+
+function mimeTypeOf(filePath) {
+  return MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+}
+
+function readVersion() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+    return String(pkg.version || '1.0.0');
+  } catch {
+    return '1.0.0';
+  }
+}
+
+const VERSION = readVersion();
+
+/* ------------------------------------------------------------------ */
+/* 静态资源工具                                                        */
+/* ------------------------------------------------------------------ */
+
+function sendText(res, status, text, contentType = 'text/plain; charset=utf-8') {
+  const body = String(text);
+  try {
+    if (!res.headersSent) {
+      res.writeHead(status, {
+        'Content-Type': contentType,
+        'Content-Length': Buffer.byteLength(body),
+        'Cache-Control': 'no-store',
+      });
+    }
+    res.end(body);
+  } catch {
+    /* 客户端已断开 */
+  }
+}
+
+/** 将 URL 相对路径安全解析到 baseDir 内（防目录穿越），非法返回 null */
+function safeResolve(baseDir, relativePath) {
+  let decoded;
+  try {
+    decoded = decodeURIComponent(relativePath);
+  } catch {
+    return null;
+  }
+  if (!decoded || decoded.includes('\0')) return null;
+  const base = path.resolve(baseDir);
+  const resolved = path.resolve(base, decoded);
+  if (resolved !== base && !resolved.startsWith(base + path.sep)) return null;
+  return resolved;
+}
+
+function parseRangeHeader(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header || '').trim());
+  if (!match) return null;
+  const [, startText, endText] = match;
+  if (startText === '' && endText === '') return null;
+  if (startText === '') {
+    const suffix = Number(endText);
+    if (!Number.isFinite(suffix) || suffix <= 0) return null;
+    return { start: Math.max(0, size - suffix), end: size - 1 };
+  }
+  const start = Number(startText);
+  const end = endText === '' ? size - 1 : Number(endText);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
+  if (start > end || start >= size) return null;
+  return { start, end: Math.min(end, size - 1) };
+}
+
+/**
+ * 发送文件（支持 HEAD 与单区间 Range 206）
+ * @returns {boolean} 是否已处理
+ */
+function serveFile(req, res, filePath, { cacheControl = 'public, max-age=300', contentType = null } = {}) {
+  let stat;
+  try {
+    stat = fs.statSync(filePath);
+  } catch {
+    return false;
+  }
+  if (!stat.isFile()) return false;
+  const size = stat.size;
+  const type = contentType || mimeTypeOf(filePath);
+  const method = String(req.method || 'GET').toUpperCase();
+  const baseHeaders = {
+    'Content-Type': type,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': cacheControl,
+    'Last-Modified': stat.mtime.toUTCString(),
+    'X-Content-Type-Options': 'nosniff',
+  };
+
+  let start = 0;
+  let end = size > 0 ? size - 1 : 0;
+  let partial = false;
+  const rangeHeader = req.headers.range;
+  if (rangeHeader && size > 0) {
+    const range = parseRangeHeader(rangeHeader, size);
+    if (!range) {
+      try {
+        res.writeHead(416, { ...baseHeaders, 'Content-Range': `bytes */${size}` });
+        res.end();
+      } catch {
+        /* 忽略 */
+      }
+      return true;
+    }
+    start = range.start;
+    end = range.end;
+    partial = true;
+  }
+
+  const length = size === 0 ? 0 : end - start + 1;
+  try {
+    res.writeHead(partial ? 206 : 200, {
+      ...baseHeaders,
+      ...(partial ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
+      'Content-Length': length,
+    });
+  } catch {
+    return true;
+  }
+  if (method === 'HEAD' || size === 0) {
+    try {
+      res.end();
+    } catch {
+      /* 忽略 */
+    }
+    return true;
+  }
+  const stream = fs.createReadStream(filePath, { start, end });
+  stream.on('error', () => {
+    try {
+      res.destroy();
+    } catch {
+      /* 忽略 */
+    }
+  });
+  stream.pipe(res);
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* 创建服务                                                            */
+/* ------------------------------------------------------------------ */
+
+/**
+ * 创建 TimeMane 服务（不自动监听，除非 listen 完成）
+ * @param {{port?:number, host?:string, dataDir?:string, autoDiscover?:boolean}} [options]
+ * @returns {Promise<object>}
+ */
+export async function createServer({ port = 0, host = '0.0.0.0', dataDir = null, autoDiscover = null, tickMs = 1000 } = {}) {
+  const resolvedDataDir = dataDir ? path.resolve(dataDir) : path.join(ROOT_DIR, 'data');
+  const catalog = loadBellCatalog();
+
+  const store = createStore({ dataDir: resolvedDataDir, catalogBells: catalog.bells });
+  store.load();
+
+  const serverInfo = {
+    version: VERSION,
+    node: process.version,
+    platform: process.platform,
+    port: Number(port) || 0,
+    lanIp: '',
+    lanIps: [],
+    startedAt: new Date().toISOString(),
+    startedAtMs: Date.now(),
+  };
+
+  let api = null;
+  let closed = false;
+
+  const sse = createSseHub();
+  const presence = createPresence({
+    onChange: () => {
+      try {
+        api?.broadcastState('presence');
+      } catch {
+        /* 忽略 */
+      }
+    },
+  });
+  const auth = createAuth(store);
+  const player = createPlayer({
+    store,
+    getAudioBaseUrl: () => {
+      const ip = serverInfo.lanIp || '127.0.0.1';
+      return `http://${ip}:${serverInfo.port}`;
+    },
+  });
+  api = createApi({ store, sse, presence, auth, player, serverInfo, tickMs });
+
+  function uploadDirOf() {
+    return path.join(resolvedDataDir, 'bells', 'uploads');
+  }
+
+  function serveIndex(req, res) {
+    const indexPath = path.join(PUBLIC_DIR, 'index.html');
+    if (fs.existsSync(indexPath)) {
+      serveFile(req, res, indexPath, { cacheControl: 'no-cache, no-store, must-revalidate' });
+      return;
+    }
+    sendText(
+      res,
+      503,
+      '前端界面尚未就绪：public/index.html 不存在。\n请稍后刷新，或先通过 /api/* 接口调试后端。',
+    );
+  }
+
+  function handleStatic(req, res, url) {
+    const method = String(req.method || 'GET').toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD') {
+      sendText(res, 405, '不支持的请求方法');
+      return;
+    }
+    let pathname;
+    try {
+      pathname = decodeURIComponent(url.pathname || '/');
+    } catch {
+      sendText(res, 400, '请求地址无法解码');
+      return;
+    }
+
+    if (pathname === '/' || pathname === '') {
+      serveIndex(req, res);
+      return;
+    }
+
+    if (pathname.startsWith('/audio/builtin/')) {
+      const relative = pathname.slice('/audio/builtin/'.length);
+      const filePath = safeResolve(ASSETS_BELLS_DIR, relative);
+      if (!filePath) {
+        sendText(res, 403, '非法的音频路径');
+        return;
+      }
+      if (!serveFile(req, res, filePath, { cacheControl: 'public, max-age=300' })) {
+        sendText(res, 404, '音频文件不存在');
+      }
+      return;
+    }
+
+    if (pathname.startsWith('/audio/upload/')) {
+      const relative = pathname.slice('/audio/upload/'.length);
+      const filePath = safeResolve(uploadDirOf(), relative);
+      if (!filePath) {
+        sendText(res, 403, '非法的音频路径');
+        return;
+      }
+      if (!serveFile(req, res, filePath, { cacheControl: 'public, max-age=300' })) {
+        sendText(res, 404, '音频文件不存在');
+      }
+      return;
+    }
+
+    const relativePath = pathname.replace(/^\/+/, '');
+    const filePath = safeResolve(PUBLIC_DIR, relativePath);
+    if (filePath && fs.existsSync(filePath)) {
+      let isFile = false;
+      try {
+        isFile = fs.statSync(filePath).isFile();
+      } catch {
+        isFile = false;
+      }
+      if (isFile) {
+        const isIndex = path.basename(filePath).toLowerCase() === 'index.html';
+        serveFile(req, res, filePath, {
+          cacheControl: isIndex ? 'no-cache, no-store, must-revalidate' : 'public, max-age=300',
+        });
+        return;
+      }
+    }
+
+    // 无扩展名的 SPA 路由回退到 index.html
+    if (!path.posix.extname(pathname)) {
+      serveIndex(req, res);
+      return;
+    }
+    sendText(res, 404, '资源不存在');
+  }
+
+  async function handleRequest(req, res) {
+    let url;
+    try {
+      url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
+    } catch {
+      sendText(res, 400, '请求地址无效');
+      return;
+    }
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      await api.handle(req, res, url);
+      return;
+    }
+    handleStatic(req, res, url);
+  }
+
+  const server = http.createServer((req, res) => {
+    Promise.resolve(handleRequest(req, res)).catch((error) => {
+      console.error('[TimeMane] 请求处理异常', error);
+      if (!res.headersSent) sendText(res, 500, '服务器内部错误');
+      else {
+        try {
+          res.end();
+        } catch {
+          /* 忽略 */
+        }
+      }
+    });
+  });
+
+  server.on('clientError', (error, socket) => {
+    try {
+      if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    } catch {
+      /* 忽略 */
+    }
+  });
+
+  await new Promise((resolve, reject) => {
+    const onError = (error) => {
+      server.removeListener('error', onError);
+      reject(error);
+    };
+    server.once('error', onError);
+    server.listen(Number(port) || 0, host, () => {
+      server.removeListener('error', onError);
+      resolve();
+    });
+  });
+
+  const address = server.address();
+  serverInfo.port = address && typeof address === 'object' ? address.port : Number(port) || 0;
+  serverInfo.lanIps = getLanIps();
+  serverInfo.lanIp = getPrimaryLanIp();
+
+  api.startScheduler({ tickMs });
+
+  // 启动后自动发现一次音箱（settings.autoDiscover；测试/嵌入可传 autoDiscover:false 关闭）
+  if (autoDiscover !== false && store.state.settings.autoDiscover !== false) {
+    Promise.resolve()
+      .then(async () => {
+        if (closed) return;
+        const found = await player.discover({ timeoutMs: 2000 });
+        if (closed || !found.length) return;
+        let added = 0;
+        const nowIso = new Date().toISOString();
+        for (const item of found) {
+          const exists = (store.state.speakers || []).some(
+            (speaker) =>
+              (item.udn && speaker.udn === item.udn) ||
+              (speaker.host === item.host && Number(speaker.port) === Number(item.port)),
+          );
+          if (exists) continue;
+          const id = `spk-${crypto.createHash('sha1').update(String(item.udn || `${item.host}:${item.port}`)).digest('hex').slice(0, 8)}`;
+          if ((store.state.speakers || []).some((speaker) => speaker.id === id)) continue;
+          store.state.speakers.push({
+            id,
+            name: item.friendlyName || item.modelName || '小爱音箱',
+            location: '',
+            protocol: 'dlna',
+            host: item.host,
+            port: item.port,
+            udn: item.udn,
+            model: item.modelName,
+            friendlyName: item.friendlyName,
+            enabled: true,
+            volume: null,
+            lastSeenAt: nowIso,
+            descriptionUrl: item.descriptionUrl,
+            controlUrl: '',
+            renderingControlUrl: '',
+          });
+          added += 1;
+        }
+        if (added > 0 && !closed) {
+          addLog(store, {
+            type: 'discover',
+            level: 'info',
+            result: 'ok',
+            title: '自动发现音箱',
+            detail: `启动后自动发现并添加了 ${added} 台 DLNA 音箱`,
+            source: 'system',
+          });
+          store.commit({ reason: 'mutation' });
+        }
+      })
+      .catch(() => {
+        /* 自动发现失败静默处理（不影响服务启动） */
+      });
+  }
+
+  let closePromise = null;
+  async function close() {
+    if (closePromise) return closePromise;
+    closePromise = (async () => {
+      closed = true;
+      try {
+        api.stopScheduler();
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        sse.closeAll();
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        presence.stop();
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        await player.stop({ silent: true });
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        player.dispose();
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        store.save();
+      } catch (error) {
+        console.error('[TimeMane] 退出时保存状态失败：', error?.message || error);
+      }
+      await new Promise((resolve) => {
+        try {
+          server.close(() => resolve());
+        } catch {
+          resolve();
+        }
+        try {
+          server.closeAllConnections?.();
+        } catch {
+          /* 忽略 */
+        }
+        const timer = setTimeout(resolve, 1500);
+        if (typeof timer.unref === 'function') timer.unref();
+      });
+      try {
+        server.closeAllConnections?.();
+      } catch {
+        /* 忽略 */
+      }
+    })();
+    return closePromise;
+  }
+
+  return {
+    server,
+    store,
+    player,
+    api,
+    sse,
+    presence,
+    auth,
+    serverInfo,
+    port: serverInfo.port,
+    dataDir: resolvedDataDir,
+    close,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* 启动横幅 / 主模块                                                   */
+/* ------------------------------------------------------------------ */
+
+function printBanner(instance) {
+  const { store, serverInfo } = instance;
+  const state = store.state;
+  const speakers = (state.speakers || []).filter((speaker) => speaker.enabled !== false);
+  const localCount = speakers.filter((speaker) => speaker.protocol === 'local').length;
+  const dlnaCount = speakers.filter((speaker) => speaker.protocol !== 'local').length;
+  const mode = state.settings.dryRun
+    ? '模拟模式（只记日志，不真正发声）'
+    : state.settings.muteAll
+      ? '真实播放（当前全局静音，到点只记日志）'
+      : '真实播放';
+  const lines = [
+    '',
+    '========================================',
+    `  TimeMane 校园铃声中控台  v${serverInfo.version}`,
+    '========================================',
+    `  本机地址：   http://127.0.0.1:${serverInfo.port}`,
+    `  局域网地址： http://${serverInfo.lanIp}:${serverInfo.port}   ← 手机/平板用这个`,
+  ];
+  const extraIps = (serverInfo.lanIps || []).filter((ip) => ip !== serverInfo.lanIp);
+  if (extraIps.length) lines.push(`  其他网卡：   ${extraIps.map((ip) => `http://${ip}:${serverInfo.port}`).join('  ')}`);
+  lines.push(
+    `  音箱数量：   ${speakers.length} 台可用（DLNA ${dlnaCount} 台，本机声卡 ${localCount} 台）`,
+    `  当前模式：   ${mode}`,
+    `  数据目录：   ${instance.dataDir}`,
+    '  按 Ctrl+C 停止服务',
+    '========================================',
+    '',
+  );
+  console.log(lines.join('\n'));
+}
+
+async function main() {
+  const port = Number(process.env.PORT) || 8787;
+  const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : undefined;
+
+  let instance;
+  try {
+    instance = await createServer({ port, host: '0.0.0.0', dataDir });
+  } catch (error) {
+    if (error && error.code === 'EADDRINUSE') {
+      console.error(`\n[TimeMane] 端口 ${port} 已被占用！`);
+      console.error('  请关闭占用该端口的程序，或改用其他端口，例如：');
+      console.error('    PowerShell:  $env:PORT=8899; node src/server.js');
+      console.error('    CMD:         set PORT=8899 && node src/server.js');
+      process.exit(1);
+    }
+    if (error && error.code === 'EACCES') {
+      console.error(`\n[TimeMane] 没有权限监听端口 ${port}，请更换端口（PORT 环境变量）或以管理员身份运行。`);
+      process.exit(1);
+    }
+    console.error('[TimeMane] 服务启动失败：', error?.message || error);
+    process.exit(1);
+    return;
+  }
+
+  printBanner(instance);
+
+  let shuttingDown = false;
+  async function shutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`\n[TimeMane] 收到 ${signal}，正在停止调度、关闭连接并保存状态…`);
+    try {
+      await instance.close();
+    } catch (error) {
+      console.error('[TimeMane] 关闭服务时出错：', error?.message || error);
+    }
+    console.log('[TimeMane] 已安全退出。');
+    process.exit(0);
+  }
+
+  process.on('SIGINT', () => {
+    shutdown('SIGINT');
+  });
+  process.on('SIGTERM', () => {
+    shutdown('SIGTERM');
+  });
+}
+
+function isMainModule() {
+  try {
+    if (!process.argv[1]) return false;
+    const entry = path.resolve(process.argv[1]);
+    const self = path.resolve(fileURLToPath(import.meta.url));
+    return process.platform === 'win32'
+      ? entry.toLowerCase() === self.toLowerCase()
+      : entry === self;
+  } catch {
+    return false;
+  }
+}
+
+if (isMainModule()) {
+  main().catch((error) => {
+    console.error('[TimeMane] 未捕获的启动错误：', error);
+    process.exit(1);
+  });
+}

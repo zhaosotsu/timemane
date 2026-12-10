@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0b1424" />
+  <meta name="description" content="TimeMane 校园铃声中控台：局域网内定时把铃声推送到小爱音箱，支持手机与电脑实时联动。" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="TimeMane" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>TimeMane 校园铃声中控台</title>
+
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- 启动/加载态 -->
+    <div id="boot-screen" class="boot-screen" role="status" aria-live="polite">
+      <div class="boot-logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 9.2a6 6 0 1 0-12 0c0 4.6-2 5.8-2 5.8h16s-2-1.2-2-5.8" />
+          <path d="M10.4 19.8a1.9 1.9 0 0 0 3.2 0" />
+        </svg>
+      </div>
+      <div class="boot-title">TimeMane</div>
+      <div class="boot-tip">正在连接中控服务…</div>
+      <div class="spinner" aria-hidden="true"></div>
+    </div>
+
+    <!-- 登录页 -->
+    <div id="login-root" class="login-root" hidden></div>
+
+    <!-- 主框架 -->
+    <div id="shell" class="shell" hidden>
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 9.2a6 6 0 1 0-12 0c0 4.6-2 5.8-2 5.8h16s-2-1.2-2-5.8" />
+              <path d="M10.4 19.8a1.9 1.9 0 0 0 3.2 0" />
+            </svg>
+          </span>
+          <div class="brand-text">
+            <strong>TIMEMANE</strong>
+            <span>校园铃声中控台</span>
+          </div>
+        </div>
+        <nav id="nav-list" class="nav-list" aria-label="主导航"></nav>
+        <div class="sidebar-foot">
+          <div id="side-status" class="side-status" aria-live="polite"></div>
+          <div class="side-version">局域网内运行 · 无需外网</div>
+        </div>
+      </aside>
+
+      <div id="main" class="main">
+        <header id="topbar" class="topbar" aria-label="页面信息"></header>
+        <main id="view" class="view" role="main" tabindex="-1"></main>
+      </div>
+
+      <nav id="tabbar" class="tabbar" aria-label="页面切换"></nav>
+    </div>
+  </div>
+
+  <!-- 全局反馈节点 -->
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="false"></div>
+  <div id="modal-root" class="modal-root" hidden></div>
+
+  <noscript>
+    <div class="noscript">TimeMane 需要启用 JavaScript 才能运行，请在浏览器设置中允许 JavaScript 后刷新页面。</div>
+  </noscript>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,1398 @@
+{
+  "state": {
+    "schemaVersion": 1,
+    "version": 42,
+    "updatedAt": "2026-12-10T01:25:44.942Z",
+    "settings": {
+      "schoolName": "晨光实验学校",
+      "consoleName": "总控台",
+      "timezone": "Asia/Shanghai",
+      "defaultVolume": 62,
+      "muteAll": false,
+      "dryRun": false,
+      "localFallback": false,
+      "autoDiscover": true,
+      "preferMp3": true,
+      "theme": "dark",
+      "pinEnabled": false
+    },
+    "bells": [
+      {
+        "id": "builtin-class",
+        "name": "上课铃",
+        "kind": "builtin",
+        "desc": "三声上行钟声，清亮有力，适合上课",
+        "durationMs": 4400,
+        "wav": "builtin-class.wav",
+        "mp3": "builtin-class.mp3"
+      },
+      {
+        "id": "builtin-break",
+        "name": "下课铃",
+        "kind": "builtin",
+        "desc": "三声下行钟声，轻松收束，适合下课",
+        "durationMs": 4000,
+        "wav": "builtin-break.wav",
+        "mp3": "builtin-break.mp3"
+      },
+      {
+        "id": "builtin-pre",
+        "name": "预备铃",
+        "kind": "builtin",
+        "desc": "两声温和提示音，提醒师生准备",
+        "durationMs": 1020,
+        "wav": "builtin-pre.wav",
+        "mp3": "builtin-pre.mp3"
+      },
+      {
+        "id": "builtin-lunch",
+        "name": "午休铃",
+        "kind": "builtin",
+        "desc": "低沉柔和的钟声，适合午休开始/结束",
+        "durationMs": 4600,
+        "wav": "builtin-lunch.wav",
+        "mp3": "builtin-lunch.mp3"
+      },
+      {
+        "id": "builtin-dismiss",
+        "name": "放学铃",
+        "kind": "builtin",
+        "desc": "五音旋律，轻快放松，适合放学",
+        "durationMs": 4080,
+        "wav": "builtin-dismiss.wav",
+        "mp3": "builtin-dismiss.mp3"
+      },
+      {
+        "id": "builtin-assembly",
+        "name": "集合铃",
+        "kind": "builtin",
+        "desc": "紧凑三连音，适合课间操/集会集合",
+        "durationMs": 1760,
+        "wav": "builtin-assembly.wav",
+        "mp3": "builtin-assembly.mp3"
+      },
+      {
+        "id": "builtin-notice",
+        "name": "提示音",
+        "kind": "builtin",
+        "desc": "单声「叮—咚」，用于通知、午休结束等",
+        "durationMs": 1560,
+        "wav": "builtin-notice.wav",
+        "mp3": "builtin-notice.mp3"
+      },
+      {
+        "id": "builtin-emergency",
+        "name": "紧急警报",
+        "kind": "builtin",
+        "desc": "高低起伏的警报声，仅用于紧急广播",
+        "durationMs": 5000,
+        "wav": "builtin-emergency.wav",
+        "mp3": "builtin-emergency.mp3"
+      },
+      {
+        "id": "builtin-test",
+        "name": "测试音",
+        "kind": "builtin",
+        "desc": "三声短促测试音，用于调试音箱",
+        "durationMs": 1150,
+        "wav": "builtin-test.wav",
+        "mp3": "builtin-test.mp3"
+      }
+    ],
+    "speakers": [
+      {
+        "id": "spk-demo-a",
+        "name": "教学楼A-小爱",
+        "location": "教学楼 A 一楼走廊",
+        "protocol": "dlna",
+        "host": "192.168.1.20",
+        "port": 9999,
+        "udn": "uuid:demo-a",
+        "model": "小爱音箱Pro",
+        "friendlyName": "小爱音箱",
+        "enabled": true,
+        "volume": 62,
+        "lastSeenAt": "2026-12-10T01:25:44.945Z",
+        "descriptionUrl": "http://192.168.1.20:9999/description.xml",
+        "controlUrl": "",
+        "renderingControlUrl": ""
+      },
+      {
+        "id": "spk-demo-b",
+        "name": "操场-小爱",
+        "location": "操场广播柱",
+        "protocol": "dlna",
+        "host": "192.168.1.21",
+        "port": 9999,
+        "udn": "uuid:demo-b",
+        "model": "小米AI音箱",
+        "friendlyName": "小爱音箱",
+        "enabled": true,
+        "volume": 80,
+        "lastSeenAt": "2026-12-10T01:24:14.945Z",
+        "descriptionUrl": "http://192.168.1.21:9999/description.xml",
+        "controlUrl": "",
+        "renderingControlUrl": ""
+      },
+      {
+        "id": "spk-demo-local",
+        "name": "服务器本机声卡",
+        "location": "广播室主机",
+        "protocol": "local",
+        "host": "127.0.0.1",
+        "port": 0,
+        "udn": "",
+        "model": "",
+        "friendlyName": "本机音频",
+        "enabled": false,
+        "volume": null,
+        "lastSeenAt": "",
+        "descriptionUrl": "",
+        "controlUrl": "",
+        "renderingControlUrl": ""
+      }
+    ],
+    "schedules": [
+      {
+        "id": "sched-gvl8j54x9u01",
+        "name": "起床",
+        "time": "06:40",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-notice",
+        "type": "notice",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 1 条）"
+      },
+      {
+        "id": "sched-gvl8j59pdo02",
+        "name": "早读",
+        "time": "07:20",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-pre",
+        "type": "pre",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 2 条）"
+      },
+      {
+        "id": "sched-gvl8j5ytr603",
+        "name": "上课预备",
+        "time": "07:50",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-pre",
+        "type": "pre",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 3 条）"
+      },
+      {
+        "id": "sched-gvl8j50oj804",
+        "name": "第一节上课",
+        "time": "08:00",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-class",
+        "type": "class",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 4 条）"
+      },
+      {
+        "id": "sched-gvl8j5f6pg05",
+        "name": "第一节下课",
+        "time": "08:45",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-break",
+        "type": "break",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 5 条）"
+      },
+      {
+        "id": "sched-gvl8j57bxt06",
+        "name": "第二节上课",
+        "time": "08:55",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-class",
+        "type": "class",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 6 条）"
+      },
+      {
+        "id": "sched-gvl8j5naln07",
+        "name": "第二节下课",
+        "time": "09:40",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-break",
+        "type": "break",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 7 条）"
+      },
+      {
+        "id": "sched-gvl8j5uyhq08",
+        "name": "课间操",
+        "time": "10:00",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-assembly",
+        "type": "activity",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 8 条）"
+      },
+      {
+        "id": "sched-gvl8j65aj509",
+        "name": "第三节上课",
+        "time": "10:20",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-class",
+        "type": "class",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 9 条）"
+      },
+      {
+        "id": "sched-gvl8j6or4z10",
+        "name": "第三节下课",
+        "time": "11:05",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-break",
+        "type": "break",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 10 条）"
+      },
+      {
+        "id": "sched-gvl8j67jvk11",
+        "name": "第四节上课",
+        "time": "11:15",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-class",
+        "type": "class",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 11 条）"
+      },
+      {
+        "id": "sched-gvl8j6rkmj12",
+        "name": "午餐",
+        "time": "12:00",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-lunch",
+        "type": "lunch",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 12 条）"
+      },
+      {
+        "id": "sched-gvl8j6cjvd13",
+        "name": "午休开始",
+        "time": "12:40",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-lunch",
+        "type": "lunch",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 13 条）"
+      },
+      {
+        "id": "sched-gvl8j618eu14",
+        "name": "午休结束",
+        "time": "13:40",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-notice",
+        "type": "notice",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 14 条）"
+      },
+      {
+        "id": "sched-gvl8j651km15",
+        "name": "第五节上课",
+        "time": "14:00",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-class",
+        "type": "class",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 15 条）"
+      },
+      {
+        "id": "sched-gvl8j699jp16",
+        "name": "第五节下课",
+        "time": "14:45",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-break",
+        "type": "break",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 16 条）"
+      },
+      {
+        "id": "sched-gvl8j6imc817",
+        "name": "第六节上课",
+        "time": "14:55",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-class",
+        "type": "class",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 17 条）"
+      },
+      {
+        "id": "sched-gvl8j6euea18",
+        "name": "第六节下课",
+        "time": "15:40",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-break",
+        "type": "break",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 18 条）"
+      },
+      {
+        "id": "sched-gvl8j644xf19",
+        "name": "第七节上课",
+        "time": "15:50",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-class",
+        "type": "class",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 19 条）"
+      },
+      {
+        "id": "sched-gvl8j6vjjy20",
+        "name": "第七节下课",
+        "time": "16:35",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-break",
+        "type": "break",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 20 条）"
+      },
+      {
+        "id": "sched-gvl8j615is21",
+        "name": "课外活动",
+        "time": "16:50",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-assembly",
+        "type": "activity",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 21 条）"
+      },
+      {
+        "id": "sched-gvl8j6w7we22",
+        "name": "放学",
+        "time": "17:30",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "bellId": "builtin-dismiss",
+        "type": "dismiss",
+        "enabled": true,
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "remark": "模板：初中（第 22 条）"
+      }
+    ],
+    "calendar": {
+      "termStart": "2026-09-01",
+      "termEnd": "2027-01-20",
+      "overrides": [
+        {
+          "date": "2026-02-22",
+          "kind": "workday",
+          "name": "春节调休上班",
+          "skip": [],
+          "extra": []
+        },
+        {
+          "date": "2026-05-01",
+          "kind": "holiday",
+          "name": "劳动节",
+          "skip": [],
+          "extra": []
+        },
+        {
+          "date": "2026-12-11",
+          "kind": "custom",
+          "name": "学校运动会",
+          "skip": [
+            "sched-gvl8j50oj804"
+          ],
+          "extra": [
+            {
+              "time": "08:30",
+              "bellId": "builtin-pre",
+              "name": "运动会集合",
+              "volume": 75,
+              "targets": [
+                "all"
+              ]
+            },
+            {
+              "time": "09:00",
+              "bellId": "builtin-assembly",
+              "name": "运动会开始",
+              "volume": 80,
+              "targets": [
+                "all"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "logs": [
+      {
+        "id": "log-demo-1",
+        "at": "2026-12-10T01:05:44.946Z",
+        "level": "info",
+        "type": "play",
+        "title": "早读 · 预备铃",
+        "detail": "教学楼A-小爱 播放成功",
+        "result": "ok",
+        "scheduleId": "sched-gvl8j54x9u01",
+        "bellId": "builtin-pre",
+        "speakerIds": [
+          "spk-demo-a"
+        ],
+        "source": "schedule"
+      },
+      {
+        "id": "log-demo-2",
+        "at": "2026-12-10T01:06:44.946Z",
+        "level": "warn",
+        "type": "play",
+        "title": "早读 · 预备铃",
+        "detail": "操场-小爱 超时未响应，已重试 1 次仍失败",
+        "result": "fail",
+        "scheduleId": "sched-gvl8j54x9u01",
+        "bellId": "builtin-pre",
+        "speakerIds": [
+          "spk-demo-b"
+        ],
+        "source": "schedule"
+      },
+      {
+        "id": "log-demo-3",
+        "at": "2026-12-09T22:25:44.946Z",
+        "level": "info",
+        "type": "discover",
+        "title": "发现音箱",
+        "detail": "发现 2 台 DLNA 渲染器",
+        "result": "ok",
+        "scheduleId": "",
+        "bellId": "",
+        "speakerIds": [],
+        "source": "system"
+      }
+    ]
+  },
+  "runtime": {
+    "server": {
+      "version": "1.0.0",
+      "node": "v24.21.0",
+      "platform": "win32",
+      "port": 8787,
+      "lanIp": "192.168.1.106",
+      "lanIps": [
+        "192.168.1.106"
+      ],
+      "startedAt": "2026-12-09T22:25:44.966Z",
+      "uptimeMs": 10800000
+    },
+    "now": "2026-12-10T01:25:44.966Z",
+    "nowMs": 1796865944966,
+    "today": {
+      "date": "2026-12-10",
+      "weekday": 4,
+      "weekdayLabel": "周四",
+      "dayType": "school",
+      "notes": [],
+      "override": null,
+      "items": [
+        {
+          "key": "schedule:sched-gvl8j54x9u01",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j54x9u01",
+          "time": "06:40",
+          "minutes": 400,
+          "name": "起床",
+          "bellId": "builtin-notice",
+          "bellName": "提示音",
+          "type": "notice",
+          "typeLabel": "提示",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": true,
+          "remark": "模板：初中（第 1 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j59pdo02",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j59pdo02",
+          "time": "07:20",
+          "minutes": 440,
+          "name": "早读",
+          "bellId": "builtin-pre",
+          "bellName": "预备铃",
+          "type": "pre",
+          "typeLabel": "预备",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 2 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j5ytr603",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j5ytr603",
+          "time": "07:50",
+          "minutes": 470,
+          "name": "上课预备",
+          "bellId": "builtin-pre",
+          "bellName": "预备铃",
+          "type": "pre",
+          "typeLabel": "预备",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 3 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j50oj804",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j50oj804",
+          "time": "08:00",
+          "minutes": 480,
+          "name": "第一节上课",
+          "bellId": "builtin-class",
+          "bellName": "上课铃",
+          "type": "class",
+          "typeLabel": "上课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 4 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j5f6pg05",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j5f6pg05",
+          "time": "08:45",
+          "minutes": 525,
+          "name": "第一节下课",
+          "bellId": "builtin-break",
+          "bellName": "下课铃",
+          "type": "break",
+          "typeLabel": "下课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 5 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j57bxt06",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j57bxt06",
+          "time": "08:55",
+          "minutes": 535,
+          "name": "第二节上课",
+          "bellId": "builtin-class",
+          "bellName": "上课铃",
+          "type": "class",
+          "typeLabel": "上课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 6 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j5naln07",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j5naln07",
+          "time": "09:40",
+          "minutes": 580,
+          "name": "第二节下课",
+          "bellId": "builtin-break",
+          "bellName": "下课铃",
+          "type": "break",
+          "typeLabel": "下课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 7 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j5uyhq08",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j5uyhq08",
+          "time": "10:00",
+          "minutes": 600,
+          "name": "课间操",
+          "bellId": "builtin-assembly",
+          "bellName": "集合铃",
+          "type": "activity",
+          "typeLabel": "活动",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 8 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j65aj509",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j65aj509",
+          "time": "10:20",
+          "minutes": 620,
+          "name": "第三节上课",
+          "bellId": "builtin-class",
+          "bellName": "上课铃",
+          "type": "class",
+          "typeLabel": "上课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 9 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j6or4z10",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j6or4z10",
+          "time": "11:05",
+          "minutes": 665,
+          "name": "第三节下课",
+          "bellId": "builtin-break",
+          "bellName": "下课铃",
+          "type": "break",
+          "typeLabel": "下课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 10 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j67jvk11",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j67jvk11",
+          "time": "11:15",
+          "minutes": 675,
+          "name": "第四节上课",
+          "bellId": "builtin-class",
+          "bellName": "上课铃",
+          "type": "class",
+          "typeLabel": "上课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 11 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j6rkmj12",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j6rkmj12",
+          "time": "12:00",
+          "minutes": 720,
+          "name": "午餐",
+          "bellId": "builtin-lunch",
+          "bellName": "午休铃",
+          "type": "lunch",
+          "typeLabel": "午休",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 12 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j6cjvd13",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j6cjvd13",
+          "time": "12:40",
+          "minutes": 760,
+          "name": "午休开始",
+          "bellId": "builtin-lunch",
+          "bellName": "午休铃",
+          "type": "lunch",
+          "typeLabel": "午休",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 13 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j618eu14",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j618eu14",
+          "time": "13:40",
+          "minutes": 820,
+          "name": "午休结束",
+          "bellId": "builtin-notice",
+          "bellName": "提示音",
+          "type": "notice",
+          "typeLabel": "提示",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 14 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j651km15",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j651km15",
+          "time": "14:00",
+          "minutes": 840,
+          "name": "第五节上课",
+          "bellId": "builtin-class",
+          "bellName": "上课铃",
+          "type": "class",
+          "typeLabel": "上课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 15 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j699jp16",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j699jp16",
+          "time": "14:45",
+          "minutes": 885,
+          "name": "第五节下课",
+          "bellId": "builtin-break",
+          "bellName": "下课铃",
+          "type": "break",
+          "typeLabel": "下课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 16 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j6imc817",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j6imc817",
+          "time": "14:55",
+          "minutes": 895,
+          "name": "第六节上课",
+          "bellId": "builtin-class",
+          "bellName": "上课铃",
+          "type": "class",
+          "typeLabel": "上课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 17 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j6euea18",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j6euea18",
+          "time": "15:40",
+          "minutes": 940,
+          "name": "第六节下课",
+          "bellId": "builtin-break",
+          "bellName": "下课铃",
+          "type": "break",
+          "typeLabel": "下课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 18 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j644xf19",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j644xf19",
+          "time": "15:50",
+          "minutes": 950,
+          "name": "第七节上课",
+          "bellId": "builtin-class",
+          "bellName": "上课铃",
+          "type": "class",
+          "typeLabel": "上课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 19 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j6vjjy20",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j6vjjy20",
+          "time": "16:35",
+          "minutes": 995,
+          "name": "第七节下课",
+          "bellId": "builtin-break",
+          "bellName": "下课铃",
+          "type": "break",
+          "typeLabel": "下课",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 20 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j615is21",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j615is21",
+          "time": "16:50",
+          "minutes": 1010,
+          "name": "课外活动",
+          "bellId": "builtin-assembly",
+          "bellName": "集合铃",
+          "type": "activity",
+          "typeLabel": "活动",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 21 条）"
+        },
+        {
+          "key": "schedule:sched-gvl8j6w7we22",
+          "source": "schedule",
+          "scheduleId": "sched-gvl8j6w7we22",
+          "time": "17:30",
+          "minutes": 1050,
+          "name": "放学",
+          "bellId": "builtin-dismiss",
+          "bellName": "放学铃",
+          "type": "dismiss",
+          "typeLabel": "放学",
+          "targets": [
+            "all"
+          ],
+          "volume": null,
+          "enabled": true,
+          "fired": false,
+          "remark": "模板：初中（第 22 条）"
+        }
+      ],
+      "nowMinutes": 565,
+      "now": "2026-12-10T01:25:44.966Z",
+      "firedCount": 1,
+      "totalEnabled": 22
+    },
+    "next": [
+      {
+        "key": "schedule:sched-gvl8j5naln07",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j5naln07",
+        "name": "第二节下课",
+        "time": "09:40",
+        "date": "2026-12-10",
+        "at": "2026-12-10T01:40:00.000Z",
+        "atMs": 1796866800000,
+        "inMs": 855034,
+        "bellId": "builtin-break",
+        "bellName": "下课铃",
+        "type": "break",
+        "typeLabel": "下课",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j5uyhq08",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j5uyhq08",
+        "name": "课间操",
+        "time": "10:00",
+        "date": "2026-12-10",
+        "at": "2026-12-10T02:00:00.000Z",
+        "atMs": 1796868000000,
+        "inMs": 2055034,
+        "bellId": "builtin-assembly",
+        "bellName": "集合铃",
+        "type": "activity",
+        "typeLabel": "活动",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j65aj509",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j65aj509",
+        "name": "第三节上课",
+        "time": "10:20",
+        "date": "2026-12-10",
+        "at": "2026-12-10T02:20:00.000Z",
+        "atMs": 1796869200000,
+        "inMs": 3255034,
+        "bellId": "builtin-class",
+        "bellName": "上课铃",
+        "type": "class",
+        "typeLabel": "上课",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j6or4z10",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j6or4z10",
+        "name": "第三节下课",
+        "time": "11:05",
+        "date": "2026-12-10",
+        "at": "2026-12-10T03:05:00.000Z",
+        "atMs": 1796871900000,
+        "inMs": 5955034,
+        "bellId": "builtin-break",
+        "bellName": "下课铃",
+        "type": "break",
+        "typeLabel": "下课",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j67jvk11",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j67jvk11",
+        "name": "第四节上课",
+        "time": "11:15",
+        "date": "2026-12-10",
+        "at": "2026-12-10T03:15:00.000Z",
+        "atMs": 1796872500000,
+        "inMs": 6555034,
+        "bellId": "builtin-class",
+        "bellName": "上课铃",
+        "type": "class",
+        "typeLabel": "上课",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j6rkmj12",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j6rkmj12",
+        "name": "午餐",
+        "time": "12:00",
+        "date": "2026-12-10",
+        "at": "2026-12-10T04:00:00.000Z",
+        "atMs": 1796875200000,
+        "inMs": 9255034,
+        "bellId": "builtin-lunch",
+        "bellName": "午休铃",
+        "type": "lunch",
+        "typeLabel": "午休",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j6cjvd13",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j6cjvd13",
+        "name": "午休开始",
+        "time": "12:40",
+        "date": "2026-12-10",
+        "at": "2026-12-10T04:40:00.000Z",
+        "atMs": 1796877600000,
+        "inMs": 11655034,
+        "bellId": "builtin-lunch",
+        "bellName": "午休铃",
+        "type": "lunch",
+        "typeLabel": "午休",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j618eu14",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j618eu14",
+        "name": "午休结束",
+        "time": "13:40",
+        "date": "2026-12-10",
+        "at": "2026-12-10T05:40:00.000Z",
+        "atMs": 1796881200000,
+        "inMs": 15255034,
+        "bellId": "builtin-notice",
+        "bellName": "提示音",
+        "type": "notice",
+        "typeLabel": "提示",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j651km15",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j651km15",
+        "name": "第五节上课",
+        "time": "14:00",
+        "date": "2026-12-10",
+        "at": "2026-12-10T06:00:00.000Z",
+        "atMs": 1796882400000,
+        "inMs": 16455034,
+        "bellId": "builtin-class",
+        "bellName": "上课铃",
+        "type": "class",
+        "typeLabel": "上课",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      },
+      {
+        "key": "schedule:sched-gvl8j699jp16",
+        "source": "schedule",
+        "scheduleId": "sched-gvl8j699jp16",
+        "name": "第五节下课",
+        "time": "14:45",
+        "date": "2026-12-10",
+        "at": "2026-12-10T06:45:00.000Z",
+        "atMs": 1796885100000,
+        "inMs": 19155034,
+        "bellId": "builtin-break",
+        "bellName": "下课铃",
+        "type": "break",
+        "typeLabel": "下课",
+        "targets": [
+          "all"
+        ],
+        "volume": null,
+        "weekdayLabel": "周四",
+        "dayType": "school"
+      }
+    ],
+    "playing": null,
+    "clients": [
+      {
+        "id": "c-demo-win",
+        "platform": "windows",
+        "name": "广播室电脑",
+        "ip": "192.168.1.106",
+        "lastSeenAt": "2026-12-10T01:25:44.966Z",
+        "userAgent": "Mozilla/5.0 (Windows NT 10.0)"
+      },
+      {
+        "id": "c-demo-android",
+        "platform": "android",
+        "name": "值班手机",
+        "ip": "192.168.1.88",
+        "lastSeenAt": "2026-12-10T01:25:44.966Z",
+        "userAgent": "Mozilla/5.0 (Linux; Android 14)"
+      }
+    ],
+    "speakers": {
+      "spk-demo-a": {
+        "online": true,
+        "checkedAt": "2026-12-10T01:25:44.966Z",
+        "detail": "ok",
+        "transport": "STOPPED"
+      },
+      "spk-demo-b": {
+        "online": false,
+        "checkedAt": "2026-12-10T01:25:44.966Z",
+        "detail": "连接超时",
+        "transport": ""
+      },
+      "spk-demo-local": {
+        "online": true,
+        "checkedAt": "2026-12-10T01:25:44.966Z",
+        "detail": "本机声卡可用",
+        "transport": ""
+      }
+    },
+    "auth": {
+      "pinEnabled": false
+    },
+    "scheduler": {
+      "lastTickAt": "2026-12-10T01:25:44.966Z",
+      "tickMs": 1000,
+      "graceSeconds": 90
+    }
+  }
+}

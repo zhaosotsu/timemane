@@ -1,0 +1,22 @@
+node_modules/
+npm-debug.log*
+pnpm-lock.yaml
+
+# 运行期数据（配置/日志/上传的音频/密钥）
+data/state.json
+data/state.json.bak
+data/secret.txt
+data/bells/uploads/*
+!data/bells/uploads/.gitkeep
+data/*.log
+data/logs/
+
+# 构建/测试产物
+.tmp/
+*.tmp
+screenshots/*.png
+
+# 系统
+Thumbs.db
+desktop.ini
+.DS_Store

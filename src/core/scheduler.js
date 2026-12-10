@@ -1,0 +1,318 @@
+/**
+ * 调度核心（纯函数）：日历/调休 → 当日计划 → 到点判定 → 下次打铃。
+ * 全部使用服务器本地时间（Asia/Shanghai），不依赖外部时区库。
+ */
+import { WEEKDAY_LABELS, TYPE_LABELS } from './state.js';
+
+/** 到点判定的宽限秒数（服务器卡顿/重启后补播） */
+export const GRACE_SECONDS = 90;
+
+/** 向前查找的天数上限 */
+export const LOOKAHEAD_DAYS = 62;
+
+export function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+/** 本地日期 → YYYY-MM-DD */
+export function dateKey(date = new Date()) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+/** ISO 星期：周一=1 … 周日=7 */
+export function weekdayOf(date = new Date()) {
+  const wd = date.getDay(); // 周日=0
+  return wd === 0 ? 7 : wd;
+}
+
+/** "HH:MM" → 当天分钟数；非法返回 null（输入允许 HH:M，输出一律补零） */
+export function parseTimeToMinutes(time) {
+  const m = /^(\d{1,2}):(\d{1,2})$/.exec(String(time || '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+  return h * 60 + min;
+}
+
+/** 分钟数 → "HH:MM" */
+export function minutesToTime(minutes) {
+  const m = Math.max(0, Math.min(24 * 60 - 1, Math.round(minutes)));
+  return `${pad2(Math.floor(m / 60))}:${pad2(m % 60)}`;
+}
+
+/** 平移某个 "HH:MM"；越界返回 null（调用方负责丢弃并提示） */
+export function shiftTime(time, deltaMinutes) {
+  const base = parseTimeToMinutes(time);
+  if (base === null || !Number.isFinite(deltaMinutes)) return null;
+  const next = base + Math.round(deltaMinutes);
+  if (next < 0 || next > 24 * 60 - 1) return null;
+  return minutesToTime(next);
+}
+
+/** 当天已过秒数 */
+export function secondsOfDay(date) {
+  return date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
+}
+
+/** 用本地年月日 + 分钟数构造 Date */
+export function dateFromMinutes(day, minutes) {
+  return new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(minutes / 60), minutes % 60, 0, 0);
+}
+
+function addDays(day, n) {
+  const d = new Date(day.getFullYear(), day.getMonth(), day.getDate());
+  d.setDate(d.getDate() + n);
+  return d;
+}
+
+/** 找到某天的调休覆盖记录 */
+export function getOverride(state, dk) {
+  const overrides = state?.calendar?.overrides;
+  if (!Array.isArray(overrides)) return null;
+  return overrides.find((o) => o && o.date === dk) || null;
+}
+
+/**
+ * 判断某天的作息类型
+ * @returns {{ date:string, weekday:number, weekdayLabel:string, dayType:'school'|'weekend'|'holiday', override:object|null, notes:string[] }}
+ */
+export function effectiveDay(state, date = new Date()) {
+  const dk = dateKey(date);
+  const weekday = weekdayOf(date);
+  const override = getOverride(state, dk);
+  const notes = [];
+
+  let dayType;
+  if (override && override.kind === 'holiday') {
+    dayType = 'holiday';
+    notes.push('今日放假，不执行常规铃声');
+  } else if (override && override.kind === 'workday') {
+    dayType = 'school';
+    notes.push('今日按工作日作息');
+  } else {
+    dayType = weekday >= 6 ? 'weekend' : 'school';
+    if (dayType === 'weekend' && !override) notes.push('周末休息，不执行常规铃声');
+    if (override && override.kind === 'custom') notes.push('今日有临时调整');
+  }
+  if (override?.name) notes.push(`调整说明：${override.name}`);
+
+  const cal = state?.calendar || {};
+  if (cal.termStart && cal.termEnd) {
+    if (dk < cal.termStart) notes.push(`学期尚未开始（${cal.termStart} 起）`);
+    else if (dk > cal.termEnd) notes.push(`学期已结束（至 ${cal.termEnd}）`);
+  }
+
+  return { date: dk, weekday, weekdayLabel: WEEKDAY_LABELS[weekday], dayType, override, notes };
+}
+
+function bellNameOf(state, bellId) {
+  const bell = (state?.bells || []).find((b) => b.id === bellId);
+  return bell ? bell.name : '（铃声缺失）';
+}
+
+/**
+ * 某天要匹配的星期集合。
+ * 周末调休上班（workday）时按「工作日课表」执行，即匹配任意 1-5 的日程，
+ * 这样平时只勾选周一~周五的作息表在调休周六也能正常打铃。
+ */
+function matchWeekdaysFor(eff) {
+  if (eff.dayType === 'school' && eff.override?.kind === 'workday' && eff.weekday >= 6) {
+    return [1, 2, 3, 4, 5];
+  }
+  return [eff.weekday];
+}
+
+function scheduleMatchesDay(schedule, matchDays) {
+  if (!schedule) return false;
+  if (!Array.isArray(schedule.days) || schedule.days.length === 0) return true; // 空 = 每天
+  return schedule.days.some((d) => matchDays.includes(d));
+}
+
+/**
+ * 构造某天的完整计划（含调休跳过的说明）
+ * @returns {{ date:string, weekday:number, weekdayLabel:string, dayType:string, notes:string[],
+ *            items:object[], override:object|null }}
+ */
+export function buildDayPlan(state, date = new Date()) {
+  const eff = effectiveDay(state, date);
+  const firedSet = new Set(
+    (state?.runtime?.fired?.[eff.date] || []).filter((k) => typeof k === 'string'),
+  );
+  const items = [];
+  const skipSet = new Set(Array.isArray(eff.override?.skip) ? eff.override.skip : []);
+
+  const runRegular = eff.dayType !== 'holiday' && eff.dayType !== 'weekend';
+  const matchDays = matchWeekdaysFor(eff);
+  if (runRegular) {
+    for (const schedule of state?.schedules || []) {
+      if (!scheduleMatchesDay(schedule, matchDays)) continue;
+      if (skipSet.has(schedule.id)) continue;
+      const minutes = parseTimeToMinutes(schedule.time);
+      if (minutes === null) continue;
+      const key = `schedule:${schedule.id}`;
+      items.push({
+        key,
+        source: 'schedule',
+        scheduleId: schedule.id,
+        time: schedule.time,
+        minutes,
+        name: schedule.name,
+        bellId: schedule.bellId,
+        bellName: bellNameOf(state, schedule.bellId),
+        type: schedule.type,
+        typeLabel: TYPE_LABELS[schedule.type] || '自定义',
+        targets: schedule.targets?.length ? schedule.targets : ['all'],
+        volume: schedule.volume ?? null,
+        enabled: schedule.enabled !== false,
+        fired: firedSet.has(key),
+        remark: schedule.remark || '',
+      });
+    }
+  }
+
+  // 调休附加的临时铃声（假日也可执行）
+  const extras = Array.isArray(eff.override?.extra) ? eff.override.extra : [];
+  extras.forEach((extra, index) => {
+    const minutes = parseTimeToMinutes(extra.time);
+    if (minutes === null) return;
+    const key = `override:${eff.date}:${index}`;
+    items.push({
+      key,
+      source: 'override',
+      scheduleId: null,
+      time: extra.time,
+      minutes,
+      name: extra.name || `临时铃声 ${extra.time}`,
+      bellId: extra.bellId,
+      bellName: bellNameOf(state, extra.bellId),
+      type: 'custom',
+      typeLabel: '临时',
+      targets: extra.targets?.length ? extra.targets : ['all'],
+      volume: extra.volume ?? null,
+      enabled: true,
+      fired: firedSet.has(key),
+      remark: eff.override?.name || '',
+    });
+  });
+
+  items.sort((a, b) => (a.minutes - b.minutes) || a.name.localeCompare(b.name, 'zh-CN'));
+
+  return {
+    date: eff.date,
+    weekday: eff.weekday,
+    weekdayLabel: eff.weekdayLabel,
+    dayType: eff.dayType,
+    notes: eff.notes,
+    override: eff.override,
+    items,
+  };
+}
+
+/** 今日计划（前端时间轴使用，含当前分钟） */
+export function todayPlan(state, now = new Date()) {
+  const plan = buildDayPlan(state, now);
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  return {
+    ...plan,
+    nowMinutes,
+    now: now.toISOString(),
+    firedCount: plan.items.filter((i) => i.fired).length,
+    totalEnabled: plan.items.filter((i) => i.enabled).length,
+  };
+}
+
+/** 该条是否当天已触发过 */
+export function isFired(state, dk, key) {
+  const list = state?.runtime?.fired?.[dk];
+  return Array.isArray(list) && list.includes(key);
+}
+
+/** 标记已触发并清理过期记录（原地修改 state.runtime） */
+export function markFired(state, dk, key) {
+  if (!state.runtime) state.runtime = { fired: {}, playing: null, speakersStatus: {}, lastTickAt: '' };
+  if (!state.runtime.fired) state.runtime.fired = {};
+  const list = Array.isArray(state.runtime.fired[dk]) ? state.runtime.fired[dk] : [];
+  if (!list.includes(key)) list.push(key);
+  state.runtime.fired[dk] = list;
+  pruneFired(state, dk);
+  return list;
+}
+
+/** 只保留最近 14 天的触发记录 */
+export function pruneFired(state, todayDk = dateKey()) {
+  const fired = state?.runtime?.fired;
+  if (!fired || typeof fired !== 'object') return;
+  const today = new Date(`${todayDk}T00:00:00`);
+  const minKey = dateKey(addDays(today, -14));
+  for (const key of Object.keys(fired)) {
+    if (key < minKey || key > todayDk) delete fired[key];
+  }
+}
+
+/**
+ * 到点判定：当前时刻（含 90 秒宽限）应当触发、且今天未触发的条目。
+ * 不修改 state；调用方负责标记与执行。
+ * @returns {object[]} dayPlan item 列表（带 date 字段）
+ */
+export function dueItems(state, now = new Date()) {
+  const plan = buildDayPlan(state, now);
+  const secs = secondsOfDay(now);
+  const due = [];
+  for (const item of plan.items) {
+    if (!item.enabled || item.fired) continue;
+    const targetSec = item.minutes * 60;
+    const diff = secs - targetSec;
+    if (diff >= 0 && diff <= GRACE_SECONDS) {
+      due.push({ ...item, date: plan.date, late: diff >= 60 });
+    }
+  }
+  return due;
+}
+
+/**
+ * 未来若干条铃声（供倒计时），跨天查找最多 62 天。
+ * @returns {object[]}
+ */
+export function nextOccurrences(state, now = new Date(), limit = 20) {
+  const out = [];
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const nowMs = now.getTime();
+  for (let offset = 0; offset < LOOKAHEAD_DAYS && out.length < limit; offset += 1) {
+    const day = addDays(today, offset);
+    const plan = buildDayPlan(state, day);
+    for (const item of plan.items) {
+      if (!item.enabled || item.fired) continue;
+      const at = dateFromMinutes(day, item.minutes);
+      const atMs = at.getTime();
+      if (atMs <= nowMs && offset === 0) continue; // 今天已过去（到点补播由 dueItems 负责）
+      if (offset === 0 && atMs - nowMs > 24 * 3600 * 1000) continue;
+      out.push({
+        key: item.key,
+        source: item.source,
+        scheduleId: item.scheduleId,
+        name: item.name,
+        time: item.time,
+        date: plan.date,
+        at: at.toISOString(),
+        atMs,
+        inMs: atMs - nowMs,
+        bellId: item.bellId,
+        bellName: item.bellName,
+        type: item.type,
+        typeLabel: item.typeLabel,
+        targets: item.targets,
+        volume: item.volume,
+        weekdayLabel: plan.weekdayLabel,
+        dayType: plan.dayType,
+      });
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
+/** 下一条铃声（可能为 null） */
+export function nextOccurrence(state, now = new Date()) {
+  return nextOccurrences(state, now, 1)[0] || null;
+}

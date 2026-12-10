@@ -1,0 +1,29 @@
+{
+  "name": "timemane",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "TimeMane 校园铃声中控台 —— 局域网小爱音箱/Windows/Android 联动打铃",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test",
+    "smoke": "node tools/smoke.js",
+    "build:bells": "node tools/build-bells.js",
+    "build:icons": "python tools/gen-icons.py",
+    "build:sample": "node tools/make-sample.js",
+    "serve": "node src/server.js"
+  },
+  "keywords": [
+    "school-bell",
+    "dlna",
+    "xiaoai",
+    "upnp",
+    "scheduler",
+    "lan"
+  ],
+  "license": "MIT"
+}

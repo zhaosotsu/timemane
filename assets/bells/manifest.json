@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-10T01:24:29.409Z",
+  "sampleRate": 22050,
+  "testBellId": "builtin-test",
+  "bells": [
+    {
+      "id": "builtin-class",
+      "name": "上课铃",
+      "desc": "三声上行钟声，清亮有力，适合上课",
+      "durationMs": 4400,
+      "wav": "builtin-class.wav",
+      "mp3": "builtin-class.mp3"
+    },
+    {
+      "id": "builtin-break",
+      "name": "下课铃",
+      "desc": "三声下行钟声，轻松收束，适合下课",
+      "durationMs": 4000,
+      "wav": "builtin-break.wav",
+      "mp3": "builtin-break.mp3"
+    },
+    {
+      "id": "builtin-pre",
+      "name": "预备铃",
+      "desc": "两声温和提示音，提醒师生准备",
+      "durationMs": 1020,
+      "wav": "builtin-pre.wav",
+      "mp3": "builtin-pre.mp3"
+    },
+    {
+      "id": "builtin-lunch",
+      "name": "午休铃",
+      "desc": "低沉柔和的钟声，适合午休开始/结束",
+      "durationMs": 4600,
+      "wav": "builtin-lunch.wav",
+      "mp3": "builtin-lunch.mp3"
+    },
+    {
+      "id": "builtin-dismiss",
+      "name": "放学铃",
+      "desc": "五音旋律，轻快放松，适合放学",
+      "durationMs": 4080,
+      "wav": "builtin-dismiss.wav",
+      "mp3": "builtin-dismiss.mp3"
+    },
+    {
+      "id": "builtin-assembly",
+      "name": "集合铃",
+      "desc": "紧凑三连音，适合课间操/集会集合",
+      "durationMs": 1760,
+      "wav": "builtin-assembly.wav",
+      "mp3": "builtin-assembly.mp3"
+    },
+    {
+      "id": "builtin-notice",
+      "name": "提示音",
+      "desc": "单声「叮—咚」，用于通知、午休结束等",
+      "durationMs": 1560,
+      "wav": "builtin-notice.wav",
+      "mp3": "builtin-notice.mp3"
+    },
+    {
+      "id": "builtin-emergency",
+      "name": "紧急警报",
+      "desc": "高低起伏的警报声，仅用于紧急广播",
+      "durationMs": 5000,
+      "wav": "builtin-emergency.wav",
+      "mp3": "builtin-emergency.mp3"
+    },
+    {
+      "id": "builtin-test",
+      "name": "测试音",
+      "desc": "三声短促测试音，用于调试音箱",
+      "durationMs": 1150,
+      "wav": "builtin-test.wav",
+      "mp3": "builtin-test.mp3"
+    }
+  ]
+}

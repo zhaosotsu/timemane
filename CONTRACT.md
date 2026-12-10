@@ -1,0 +1,389 @@
+# TimeMane 校园铃声中控台 — 开发契约 v1
+
+> 所有参与开发的 Agent 必须先完整阅读本文件。本文件是唯一的接口与数据模型来源；实现与本文件冲突时，以本文件为准；若确实需要偏离，先在报告中说明。
+
+## 1. 项目定位
+
+TimeMane 是部署在学校局域网内的「打铃中控台」：
+
+- **中控台 Web 应用**：电脑（Windows，作为服务器）打开 `http://127.0.0.1:8787`；手机（Android）在同一 WiFi 打开 `http://<电脑局域网IP>:8787`，可「添加到主屏幕」当原生 App 用。
+- **统一管理**：一套数据（作息表 / 铃声 / 音箱 / 调休日历 / 日志）存在服务器上，Windows 与 Android 通过 SSE 实时联动同步，改一处全部端立即刷新。
+- **定时打铃**：每天按星期 + 调休日历在固定时间点，把铃声推送到局域网内的小爱同学（DLNA/UPnP 音箱）。
+- **发声渠道**：主通道 = 局域网 DLNA 音箱（小爱音箱需在「小爱音箱 App → 我的 → DLNA 音乐播放」中开启）。备用通道 = 服务器本机音频输出；「模拟模式」= 只记日志不出声，用于演示与排错。
+
+目标用户：学校电教/总务老师。要求「打开就能用、断网也能用（纯局域网）、不懂技术也能上手」。
+
+## 2. 硬性技术约束
+
+| 项 | 要求 |
+| --- | --- |
+| 运行时 | Node.js >= 20（当前环境 v24）。**零第三方运行时依赖**，只用 `node:*` 内置模块。不执行 `npm install` 安装依赖。 |
+| 模块 | ESM（`package.json` 已设 `"type":"module"`），用 `import ... from 'node:fs'` |
+| 前端 | 原生 HTML/CSS/JS（ES Module），**无构建步骤、无 CDN、无外部字体/图标库**。所有资源本地化，离线可用。 |
+| 图标 | 内联 SVG 或本地文件；PWA 图标由 lead 生成到 `public/icons/` |
+| 语言 | 所有界面文案、日志、文档使用简体中文（代码标识符用英文） |
+| 时间 | 服务器本地时区（Asia/Shanghai）为唯一权威时间；客户端用服务器时间偏移校准倒计时 |
+| 安全 | 仅局域网使用；PIN 保护写操作；静态文件与音频接口防目录穿越；日志不打印 PIN/密钥 |
+| 数据 | 全部状态持久化到 `data/state.json`（原子写入：临时文件 + rename），上传音频存 `data/bells/uploads/` |
+
+## 3. 目录结构与文件所有权
+
+```
+timemane/
+├─ package.json              [lead]  ESM、脚本、版本
+├─ CONTRACT.md               [lead]  本文件
+├─ README.md                 [docs]  用户文档（中文，含小爱 DLNA 教程）
+├─ start-windows.bat         [docs]  Windows 一键启动
+├─ start.sh                  [docs]  Linux/macOS/Termux 启动
+├─ assets/bells/             [lead]  内置铃声（.wav + .mp3）与 manifest.json
+├─ data/                     [runtime] 运行期状态、上传文件、secret（不入库）
+├─ examples/state.sample.json[lead]  状态样例（文档/测试用）
+├─ src/
+│  ├─ core/                  [lead]  纯逻辑：状态模型/调度/内置铃声目录
+│  │  ├─ state.js            默认状态、normalize、模板、ID 生成
+│  │  ├─ scheduler.js        日历/课表/下次打铃/到点判定（纯函数、可单测）
+│  │  └─ catalog.js          读取 assets/bells/manifest.json
+│  ├─ server.js              [backend] 入口：HTTP/静态/路由/启动横幅/优雅退出
+│  ├─ api.js                 [backend] 全部 REST 接口 + 日程 tick 调度循环
+│  ├─ store.js               [backend] 状态加载/原子保存/版本号/订阅广播
+│  ├─ auth.js                [backend] PIN 哈希、Token、鉴权中间件
+│  ├─ sse.js                 [backend] SSE 广播中心
+│  ├─ presence.js            [backend] 在线中控台设备（Windows/Android）presence
+│  ├─ net.js                 [backend] 局域网 IP、HTTP 请求工具、内网判断
+│  ├─ player/
+│  │  ├─ index.js            [backend] 播放编排：目标解析/并发/兜底/日志/playing 状态
+│  │  ├─ ssdp.js             [backend] SSDP 发现 DLNA MediaRenderer
+│  │  ├─ upnp.js             [backend] 设备描述 XML 解析、SOAP、DIDL
+│  │  ├─ dlna.js             [backend] DLNA 适配器：SetAVTransportURI/Play/Stop/SetVolume/GetTransportInfo
+│  │  └─ local.js            [backend] 本机播放兜底（Windows PowerShell）
+│  └─ web/                   [backend] 可选：静态文件服务工具（也可并入 server.js）
+├─ public/                   [frontend] 中控台 SPA（index.html/app.js/...）
+├─ test/                     [按任务] node:test 单测与集成测试
+├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js
+└─ docs/                     [docs] 细分文档（小爱 DLNA、Android、Windows 部署、FAQ）
+```
+
+**写入边界（硬性）**：每个 Agent 只写自己名下的文件；禁止修改别人文件、禁止 `git checkout`/`reset`。需要别人改时写进报告由 lead 协调。
+
+## 4. 运行方式
+
+```bash
+node src/server.js                 # 默认 0.0.0.0:8787，DATA_DIR=./data
+PORT=8899 DATA_DIR=... node src/server.js   # 测试用
+```
+
+启动后控制台打印：版本、本机地址 `http://127.0.0.1:8787`、局域网地址（供手机访问）、音箱数量、当前模式（模拟/真实）。
+
+## 5. 状态模型（`data/state.json`）
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "version": 42,                    // 每次写入 +1，用于前端判断刷新
+  "updatedAt": "2026-12-10T09:20:00.000Z",
+
+  "settings": {
+    "schoolName": "示范学校",
+    "consoleName": "总控台",
+    "timezone": "Asia/Shanghai",    // 仅展示用，实际按服务器本地时间
+    "pinHash": "",                  // 服务端保存；绝不下发给客户端
+    "defaultVolume": 60,            // 0-100
+    "muteAll": false,               // 静音：到点不播，但仍记日志
+    "dryRun": false,                // 模拟模式：不真正发声
+    "localFallback": false,         // 音箱不可达时是否用服务器本机声卡播放
+    "autoDiscover": true,           // 启动后自动发现一次音箱
+    "preferMp3": true,              // DLNA 优先推 mp3（兼容性最好）
+    "theme": "dark"
+  },
+
+  "bells": [                        // 铃声库：内置来自 manifest，自定义来自上传
+    {
+      "id": "builtin-class", "name": "上课铃", "kind": "builtin",
+      "desc": "三声上行钟声", "durationMs": 4800,
+      "wav": "builtin-class.wav", "mp3": "builtin-class.mp3"
+    },
+    {
+      "id": "bell-1733812345-ab12", "name": "校歌片段", "kind": "upload",
+      "desc": "上传的音频", "durationMs": 12000,
+      "file": "upload-1733812345-ab12.mp3", "mime": "audio/mpeg",
+      "sizeBytes": 240000, "uploadedAt": "2026-12-10T09:20:00.000Z"
+    }
+  ],
+
+  "speakers": [
+    {
+      "id": "spk-1a2b3c4d", "name": "教学楼A-小爱", "location": "教学楼A 一楼走廊",
+      "protocol": "dlna",            // 'dlna' | 'local'
+      "host": "192.168.1.20", "port": 9999,
+      "udn": "uuid:...", "model": "小爱音箱Pro", "friendlyName": "小爱音箱",
+      "enabled": true,
+      "volume": 60,                   // 单独音量（null=用全局默认）
+      "lastSeenAt": "2026-12-10T09:15:00.000Z",
+      "descriptionUrl": "http://192.168.1.20:9999/description.xml"
+    }
+  ],
+
+  "schedules": [
+    {
+      "id": "sched-ab12cd34",
+      "name": "第一节课", "time": "08:00", "days": [1,2,3,4,5],   // 1=周一 ... 7=周日
+      "bellId": "builtin-class",
+      "type": "class",               // class|break|pre|lunch|dismiss|activity|notice|emergency|custom
+      "enabled": true,
+      "targets": ["all"],            // ["all"] 或 具体 speaker id 数组
+      "volume": null,                // null=默认音量，0-100 覆盖
+      "remark": ""
+    }
+  ],
+
+  "calendar": {
+    "termStart": "2026-02-24", "termEnd": "2026-07-10",   // （展示用）
+    "overrides": [                 // 调休/临时调整，按日期覆盖
+      { "date": "2026-05-01", "kind": "holiday", "name": "劳动节", "skip": [], "extra": [] },
+      { "date": "2026-02-22", "kind": "workday", "name": "调休上班", "skip": [], "extra": [] },
+      { "date": "2026-12-11", "kind": "custom", "name": "考试",
+        "skip": ["sched-ab12cd34"],
+        "extra": [{ "time": "08:30", "bellId": "builtin-pre", "name": "考试预备", "volume": 70, "targets": ["all"] }] }
+    ]
+  },
+
+  "logs": [                        // 最新在前，最多 500 条
+    { "id": "log-...", "at": "2026-12-10T08:00:01.120Z", "level": "info",
+      "type": "play",              // play|stop|volume|discover|system|error|login
+      "title": "第一节课 · 上课铃", "detail": "教学楼A-小爱 播放成功",
+      "result": "ok",              // ok|fail|skip|warn
+      "scheduleId": "sched-ab12cd34", "bellId": "builtin-class",
+      "speakerIds": ["spk-1a2b3c4d"], "source": "schedule" }
+  ],
+
+  "runtime": {                     // 持久化，但启动时会重置易失字段
+    "fired": { "2026-12-10": ["schedule:sched-ab12cd34"] },   // 防重复打铃
+    "playing": null,
+    "speakersStatus": {},
+    "lastTickAt": ""
+  }
+}
+```
+
+### 5.1 字段规则
+
+- `schedule.time`：`HH:MM`（24 小时，两位）。
+- `schedule.days`：ISO 星期 1..7（周一=1，周日=7）。空数组 = 每天。
+- `schedule.targets`：`["all"]` 或 speaker id 数组；引用了不存在的音箱时播放会跳过并告警。
+- `bells`：内置 id 以 `builtin-` 开头且不可删除；上传的 id 以 `bell-` 开头。
+- 客户端状态**必须去掉** `settings.pinHash`，改为 `settings.pinEnabled: boolean` 供前端判断是否显示登录页。
+- `runtime.playing`：`null` 或 `{ "startedAt": ISO, "bellId": "...", "bellName": "...", "reason": "第一节课", "source": "schedule|manual|test", "targets": ["spk-..."], "durationMs": 5000, "endsAtMs": 1765… , "results": [...] }`。
+- `runtime.speakersStatus`：`{ "spk-x": { "online": true, "checkedAt": ISO, "detail": "ok", "transport": "STOPPED" } }`。
+- 服务器启动时：`playing = null`、`speakersStatus = {}`、`fired` 保留最近 7 天。
+- 日志写入同时推送 SSE。
+
+### 5.2 日历语义
+
+对任意日期 `D`：
+
+1. 找 `calendar.overrides` 中 `date === D` 的条目：
+   - `kind: "holiday"` → 当天不执行任何常规铃声（`extra` 仍执行）。
+   - `kind: "workday"` → 即使 D 是周末也按正常作息执行。
+   - `kind: "custom"` → 常规课表仍执行，但 `skip` 中的 schedule id 不执行，`extra` 额外附加。
+   - 没有覆盖时：周一至周五 `school`，周六周日 `weekend`（不执行）。
+2. `skip`/`extra` 也允许出现在任何 kind 上（holiday 除外不执行常规）；`extra` 每项形如 `{time, bellId, name, volume?, targets?}`，其 key 为 `override:<date>:<index>`（为保证稳定，按数组下标）。
+3. `holiday` 时 `runtime` 的 `dayPlan.items` 只含 extra，`dayType: "holiday"`，`notes` 含调休名称。
+
+## 6. 调度器行为
+
+- 主循环每 **1000ms** tick 一次（服务器启动立即先跑一次）。
+- 到点判定：`HH:MM` 与当前分钟相同，且该条目当天未触发（`runtime.fired[date]` 记录 key `schedule:<id>` / `override:<date>:<i>`）；允许 90 秒宽限（服务器卡顿/重启后补播，日志标「补播」）。
+- 触发时：若 `settings.muteAll` → 记 `skip` 日志、标记已触发、不发声；否则调用 player。
+- 同一次 tick 可能有多条同时到点，**全部执行**（并发）。
+- 每个条目触发后立即写入 `attempted` 集合，避免同一分钟重复。
+- 客户端倒计时基于 `runtime.next`（服务器算好）与 `runtime.nowMs` 偏移，不在前端算日历。
+- `runtime.next` 最多返回未来 20 条，跨天最多看 62 天。
+
+## 7. HTTP API（全部 JSON，UTF-8）
+
+### 7.1 鉴权
+
+- 未设置 PIN 时全部开放。
+- 设置 PIN 后：除 `GET /api/health`、`GET /api/auth`、`POST /api/login`、静态文件外，所有 `/api/*` 需要请求头 `X-Token: <token>`（GET 也可用 `?token=`）。SSE 必须带 `?token=`。
+- `POST /api/login { "pin": "1234" }` → `200 { "token": "...", "pinEnabled": true }`；错误 PIN → `401 { "error": { "code": "BAD_PIN", "message": "PIN 错误" } }`。失败 5 次/分钟限速。
+- Token = HMAC-SHA256(secret, "timemane:" + sha256(pin)) 的 hex，secret 存 `data/secret.txt`（首次启动生成 32 字节随机）。PIN 存储为 `sha256("timemane-pin:" + pin)` 的 hex。
+
+### 7.2 通用响应
+
+- 成功的写操作统一返回最新快照 `{ "state": {...客户端状态...}, "runtime": {...} }`（201 或 200）。
+- 错误统一：HTTP 4xx/5xx + `{ "error": { "code": "SNAKE_CASE", "message": "中文说明" } }`。
+- 所有 `/api/state` 类响应形如 `{ "state": {...}, "runtime": {...} }`，`runtime` 为服务端实时计算，不落盘。
+
+### 7.3 接口清单
+
+| 方法 | 路径 | 说明 / 请求体 | 响应 |
+| --- | --- | --- | --- |
+| GET | `/api/health` | 健康检查（免鉴权） | `{ ok:true, name:"timemane", version, uptimeMs, time }` |
+| GET | `/api/auth` | 是否启用 PIN（免鉴权） | `{ pinEnabled }` |
+| POST | `/api/login` | `{ pin }` | `{ token, pinEnabled }` |
+| GET | `/api/state` | 全量快照 | `{ state, runtime }` |
+| GET | `/api/events?token=&clientId=` | SSE 实时推送 | 见 §8 |
+| POST | `/api/presence` | `{ clientId, platform, name? }` 心跳（每 15s） | `{ ok:true, clients:[...] }`；服务端广播 state |
+| POST | `/api/presence/leave` | `{ clientId }` | `{ ok:true }` |
+| PATCH | `/api/settings` | 部分 settings（不允许写 pinHash） | `{ state, runtime }` |
+| POST | `/api/settings/pin` | `{ pin, currentPin? }`，pin 为空字符串=取消 PIN；设置时 pin 必须 4-8 位数字 | `{ state, runtime }` |
+| POST | `/api/schedules` | 新增：`{ name, time, days, bellId, type?, enabled?, targets?, volume?, remark? }` | `201 { state, runtime }` |
+| PATCH | `/api/schedules/:id` | 部分字段更新（同上字段） | `{ state, runtime }` |
+| DELETE | `/api/schedules/:id` | 删除 | `{ state, runtime }` |
+| POST | `/api/schedules/bulk` | `{ action:"enable"\|"disable"\|"delete"\|"shift", ids?:[], minutes? }`；`shift` 把所有（或 ids）时间平移分钟数（可为负，越界丢弃并报告） | `{ state, runtime, affected }` |
+| POST | `/api/schedules/template` | `{ template:"primary"\|"middle"\|"high", replace?:false }` 从内置模板批量生成 | `{ state, runtime, created }` |
+| POST | `/api/bells/upload?name=xxx.mp3` | 原始二进制 body（`Content-Type: audio/mpeg` 等），≤20MB，支持 mp3/wav/m4a/ogg/flac | `201 { state, runtime, bell }` |
+| PATCH | `/api/bells/:id` | `{ name }`（内置铃声只允许改名） | `{ state, runtime }` |
+| DELETE | `/api/bells/:id` | 删除自定义铃声（内置不可删；被日程引用时 409 `BELL_IN_USE`） | `{ state, runtime }` |
+| POST | `/api/speakers/discover` | `{ timeoutMs?:2000 }` SSDP 扫描，**不自动保存** | `{ found:[{udn,friendlyName,modelName,host,port,location,descriptionUrl}], tookMs }` |
+| POST | `/api/speakers/probe` | `{ host, port? }` 手工探测某 IP 是否为 DLNA 渲染器 | `{ found:{...}\|null }` |
+| POST | `/api/speakers` | 添加：`{ id?, name, host, port?, descriptionUrl?, udn?, model?, location? }`；id 重复则 409 | `{ state, runtime }` |
+| PATCH | `/api/speakers/:id` | 部分更新 `{ name, location, enabled, volume }` | `{ state, runtime }` |
+| DELETE | `/api/speakers/:id` | 删除（同时从各日程 targets 移除） | `{ state, runtime }` |
+| POST | `/api/speakers/:id/check` | 探测在线状态并更新 runtime | `{ state, runtime, status }` |
+| POST | `/api/speakers/:id/volume` | `{ volume }` 直接改音箱音量 | `{ ok, volume }` |
+| POST | `/api/speakers/:id/test` | 播放测试音（`builtin-test`） | `{ results:[...] }` |
+| POST | `/api/play` | 手动播放：`{ bellId, targets?:["all"]\|ids, volume?, name? }` | `{ results:[{speakerId,speakerName,ok,detail}], state, runtime }` |
+| POST | `/api/stop` | 停止：`{ targets? }` | `{ results, state, runtime }` |
+| POST | `/api/volume` | 全局/目标音量：`{ volume, targets? }` | `{ results, state, runtime }` |
+| PUT | `/api/calendar` | 整体替换 `{ termStart?, termEnd?, overrides? }`（会校验） | `{ state, runtime }` |
+| DELETE | `/api/logs` | 清空日志 | `{ state, runtime }` |
+| GET | `/api/logs?limit=200` | 日志（倒序） | `{ logs }` |
+| GET | `/api/backup` | 导出备份 | `{ exportedAt, version, state }`（去掉 secret/pinHash） |
+| POST | `/api/backup` | 导入：`{ state }`，normalize 后整体替换 | `{ state, runtime }` |
+
+### 7.4 音频与静态资源
+
+- 内置铃声：`GET /audio/builtin/<file>` → `assets/bells/<file>`，`Content-Type` 按扩展名，**必须支持 Range**（DLNA 会发 `Range: bytes=0-`），支持 HEAD。
+- 上传铃声：`GET /audio/upload/<file>` → `data/bells/uploads/<file>`，同样支持 Range。
+- 其他静态：`GET /` → `public/index.html`；`/app.js` 等 → `public/`；防 `..` 穿越；`index.html` 不缓存，带 hash/版本的文件可 `max-age=300`。
+- DLNA 播放 URL 必须使用服务器**局域网 IP**（`runtime.server.lanIp`），不能用 `127.0.0.1`。
+
+## 8. SSE 协议
+
+`GET /api/events?token=...&clientId=...`（`Content-Type: text/event-stream`）
+
+| event | data | 时机 |
+| --- | --- | --- |
+| `hello` | `{ clientId, version, serverNow: ISO }` | 连接建立 |
+| `state` | `{ state, runtime, reason: "mutation"\|"presence"\|"tick"\|"playing" }` | 任何状态变更（含打铃、presence、设置） |
+| `ping` | `{ t: epochMs }` | 每 15s 保活 |
+
+- 服务端断开重连由浏览器 EventSource 自动完成；前端重连后重新拉 `/api/state`。
+- presence 心跳 15s 一次；服务端超过 60s 未见心跳则从 `runtime.clients` 移除并广播。
+
+## 9. 播放器（`src/player/`）要求
+
+### 9.1 编排（index.js）
+
+```js
+createPlayer({ store, catalog, settings, getLanUrl, broadcast })
+player.play({ bell, targets, volume, reason, source }) // → { results: [{speakerId, speakerName, ok, detail}] }
+player.stop({ targets }) / player.setVolume({ volume, targets })
+player.check(speaker) // → {online, detail}
+player.discover({ timeoutMs }) 
+```
+
+流程：
+
+1. 解析目标：`targets === ["all"]` 或空 → 所有 `enabled` 音箱；`protocol:"local"` 的虚拟音箱 = 服务器本机声卡。
+2. 无可用目标 → 若 `settings.localFallback` 则退化为本机；否则返回 `ok:false` 结果并写日志。
+3. `settings.muteAll` 由调度器处理（不调用 player）；手动播放不受静音限制（但要提示）。**决策：手动播放忽略 muteAll，音量照常。**
+4. `settings.dryRun` → 不发包，结果 detail 为「模拟播放」，仍写日志、仍设置 `runtime.playing`。
+5. 每个音箱独立执行、超时 8s、失败**重试 1 次**；单个失败不影响其他音箱。
+6. 播放成功后设置 `runtime.playing`（含 endsAtMs = now + durationMs），到时自动置空并广播；`stop()` 立即清空。
+7. 每次播放/停止/失败都写日志（含成功/失败明细）并广播。
+
+### 9.2 DLNA/UPnP 实现要点（必须覆盖）
+
+- **发现**：SSDP `M-SEARCH` 到 `239.255.255.250:1900`，`ST: urn:schemas-upnp-org:device:MediaRenderer:1`，`MAN: "ssdp:discover"`，`MX: 2`；同时可选发 `ssdp:all` 兜底；对每个本地网卡分别绑定 socket（多网卡/虚拟网卡环境），收响应解析 `LOCATION`，去重，3-4s 超时。没有发现时返回空数组而不是报错。
+- **描述**：`GET LOCATION`（超时 3s），解析 `friendlyName`、`modelName`、`UDN`、`device/deviceList`、`serviceList`，找 `AVTransport` 与 `RenderingControl` 的 `controlURL`/`SCPDURL`（相对路径按 LOCATION 解析）。
+- **SOAP**：`POST controlURL`，`Content-Type: text/xml; charset="utf-8"`，`SOAPACTION: "urn:schemas-upnp-org:service:AVTransport:1#SetAVTransportURI"`；body 用 `s:Envelope` 命名空间；超时 5s。
+- **播放**：`SetAVTransportURI(InstanceID=0, CurrentURI=<mp3 url>, CurrentURIMetaData=<DIDL-Lite>)` → `Play(InstanceID=0, Speed=1)`。DIDL-Lite 例：
+  ```xml
+  <DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">
+    <item id="0" parentID="-1" restricted="1">
+      <dc:title>上课铃</dc:title>
+      <upnp:class>object.item.audioItem.musicTrack</upnp:class>
+      <res protocolInfo="http-get:*:audio/mpeg:*">http://…/audio/builtin/builtin-class.mp3</res>
+    </item>
+  </DIDL-Lite>
+  ```
+  若音箱拒绝（UPnPError 或 TransportState 未变化），**再用空 metadata 重试一次**；仍失败则尝试 `.wav` 版本一次。把最终失败原因（HTTP 状态/SOAPError code）写进 detail。
+- **停止**：`Stop(InstanceID=0)`；**音量**：`RenderingControl#SetVolume(InstanceID=0, Channel=Master, DesiredVolume=0..100)`；**状态**：`GetTransportInfo`（超时 2s）。
+- 设备描述必须缓存（speaker.descriptionUrl + 服务 URL），失效时重新解析。
+- SSDP/SOAP 实现全部手写（正则或简单字符串解析 XML 即可，不引入依赖）；对异常输入健壮，不允许抛未捕获异常拖垮进程。
+- 兼容小爱音箱：优先 mp3，`protocolInfo` 用 `http-get:*:audio/mpeg:*`；必要时再试 `audio/wav`。记录「已发现的端口/描述地址」便于手工添加。
+- 手工添加音箱：`POST /api/speakers/probe` 对常见端口 `[9999, 8080, 49152, 49153, 49154, 5000, 49155]` 依次尝试 `GET http://host:port/description.xml` 与 `GET http://host:port/`，识别 MediaRenderer 后返回描述。
+
+### 9.3 本机播放（local.js）
+
+- Windows：PowerShell 调用 `System.Media.SoundPlayer` 播放 wav；mp3 用 `Add-Type -AssemblyName presentationCore` + `MediaPlayer`。异步启动、不阻塞事件循环，`stop` 时终止子进程。
+- 非 Windows：返回不支持，detail 中文说明。
+- 本机播放不需要 DLNA 发现，作为 `settings.localFallback` 兜底和演示用途。
+
+## 10. 前端中控台（`public/`）要求
+
+### 10.1 技术
+
+- 单页应用：`index.html` + ES Module（`app.js` 可再拆分 `js/*.js`），无构建、无外部依赖、无 CDN。
+- 视觉：深色「控制台」风格（深蓝灰底 + 青色/琥珀强调色），大号数字时钟，卡片式布局，圆角、微阴影、清晰层级；支持 1440px 桌面与 360px 手机；手机底部 Tab 栏。
+- 必须：`manifest.webmanifest` + `sw.js`（缓存 App Shell，离线可打开 UI，接口不缓存）+ 图标 `/icons/icon-192.png`、`/icons/icon-512.png`、`/icons/maskable-512.png`、`/icons/apple-touch-icon.png`（lead 生成）。
+- 中文界面、无外部字体（用系统字体栈）。
+- 交互反馈：Toast 提示、按钮 loading/禁用态、删除二次确认、空状态插画（用内联 SVG）。
+
+### 10.2 页面/功能（全部必需）
+
+1. **登录页**：`GET /api/auth` 若 `pinEnabled` 显示 PIN 输入（大数字键盘友好），提交 `/api/login`，token 存 `localStorage`；401 时清 token 回登录页。未设 PIN 直接进主界面。
+2. **总览 Dashboard**：
+   - 顶部栏：学校名（点击可改）、当前日期/星期、模式徽章（模拟模式/静音/离线）、服务器局域网地址、当前在线中控台设备（Windows/Android 小图标）。
+   - 大号实时时钟 + 「下一条铃声」卡片（名称、时间、倒计时 00:12:34、将由哪些音箱播放）。
+   - 今日时间轴：按时序列出今天全部条目（已播/待播/已跳过；调休日显示说明），每项可「立即播放」。
+   - 快捷操作：手动播放（选铃声）、全部停止、音量滑杆（作用于所有音箱）、静音开关、试听（浏览器本地）。
+   - 播放中状态条：正在播放的铃声/目标音箱/剩余时间/停止按钮。
+   - 若 `runtime.speakers` 无在线音箱，显示引导卡片（去发现音箱 / 开启模拟模式）。
+3. **作息表 Schedules**：列表/表格（时间、名称、星期、铃声、目标、音量、启用），支持新增/编辑（弹窗：时间选择、星期多选、铃声下拉+试听、目标多选、音量、类型、备注）、删除、单条启停、批量选中断启用/删除/整体平移分钟；「从模板生成」按钮（小学/初中/高中）；键盘可操作（Enter 保存、Esc 取消）。
+4. **铃声库 Bells**：内置铃声卡片（名称、类型、时长、试听、在音箱试播），上传自定义音频（拖拽/选择文件，显示上传进度与错误），重命名、删除（引用中给出提示）。
+5. **音箱 Speakers**：`发现音箱`（SSDP，带 loading 与结果列表，一键添加）、手动添加（IP + 端口，探测成功再保存）、每个音箱卡片（在线状态、模型、地址、位置、启用开关、单独音量、测试播放、删除、重命名）；显示「如何开启小爱 DLNA」帮助入口（文案见 docs）。
+6. **日历 Calendar**：月历视图，标记调休/假日，点击日期添加覆盖（假日/调休上班/自定义：跳过某些日程 + 额外铃声），学期起止日期；今日生效说明。
+7. **日志 Logs**：按时间倒序列出（类型、结果色标、详情、来源），筛选（全部/打铃/错误），清空。
+8. **设置 Settings**：学校名、默认音量、静音、模拟模式、本机兜底、自动发现、优先 mp3、PIN 设置/取消、备份导出（下载 JSON）、导入（选择 JSON）、关于（版本/服务器信息）；显示服务器时间与局域网地址，方便手机输入。
+9. **联动**：SSE 保持连接；断线显示「同步中…」并自动重连；收到 state 全量刷新渲染；操作后局部 loading 直至快照返回；本地时钟每秒刷新倒计时（用 `runtime.nowMs - Date.now()` 偏移）。
+
+### 10.3 前端约定
+
+- 所有网络请求封装在 `apiFetch`：自动带 `X-Token`，401 → 清 token 显示登录页；错误统一 Toast。
+- 客户端 id：`localStorage["tm_clientId"]`（`c-` + 随机），platform 由 UA 判断（显示 Windows/Android/iOS/其他）。
+- 端点与数据结构严格按 §7；不要在客户端自行计算日历/下次铃声（用 `runtime`）。
+- 页面状态管理简单可靠：单一 `state` 全局对象 + 渲染函数；避免复杂框架。
+- 代码注释用中文。
+
+## 11. 文档（`README.md` + `docs/`）要求
+
+必须覆盖且**内容真实可执行**：
+
+1. **README**：项目简介、功能截图占位/ASCII 架构图、30 秒快速开始（Windows）、Windows 与 Android 使用方式、目录说明、安全与备份、常见问题索引。
+2. `docs/xiaoai-dlna.md`：小爱音箱 DLNA 原理与开启步骤（小爱音箱 App → 我的 → DLNA 音乐播放）、**支持型号列表**（小米AI音箱、小爱音箱、小爱音箱Pro 老款 LX06、小爱音箱 Art、小爱音箱 HD；2025 新款 Xiaomi 智能音箱 Pro 已取消 DLNA）、不支持 DLNA 时的替代方案（换支持型号/小米妙播/蓝牙/3.5mm/云端中转类工具）、发现失败排查（同一 WiFi、AP 隔离、组播被禁、手动填 IP、端口 9999）。
+3. `docs/android.md`：手机浏览器访问、添加到主屏幕（PWA）、Termux 上运行服务器（可选）、常见问题。
+4. `docs/windows-deploy.md`：Node 安装、双击 `start-windows.bat`、Windows 防火墙放行 8787 与 SSDP（UDP 1900 出站）、开机自启（任务计划程序 / shell:startup 快捷方式）、局域网固定 IP 建议。
+5. `docs/faq.md`：无声音、找不到音箱、倒计时不动、日志解读、数据备份恢复、修改端口（`PORT` 环境变量）。
+6. `docs/api.md`：接口简表（可直接引用本契约 §7）。
+
+文档中链接真实可信（可引用小米官方帮助页等），命令与文件名必须和仓库一致。`.bat`/`.sh` 要能用（UTF-8、检测 node、提示地址）。
+
+## 12. 验收与自测
+
+- `node --test`（或 `npm test`）全部通过。
+- `node src/server.js` 启动无报错，`curl http://127.0.0.1:8787/api/health` 返回 ok。
+- 集成测试（backend）：启动临时端口 + 临时 DATA_DIR，覆盖：health、state、CRUD 日程、bulk shift、模板、上传铃声、日志、备份、PIN 登录流程（错误/正确 token）、SSE 至少收到 hello 与一次 state。
+- 调度器单测（lead）：日历覆盖、周末/调休、skip/extra、fired 去重、宽限补播、next 跨天、时区本地时间正确。
+- 前端：Chrome 无报错打开（控制台 error 为空），主要流程手工可用；`/manifest.webmanifest` 与 `/sw.js` 可访问；移动端 375px 无横向滚动。
+- 所有 Agent 完成后在报告里列出：改动文件、运行过的命令与结果、未解决风险、给 lead 的集成注意事项。
+
+## 13. 协作规则
+
+- 只写自己名下的文件；共享的核心模块（`src/core/*`）由 lead 维护，**不要修改**，需要变更写进报告。
+- 不要 `npm install`、不要改 `package.json`（lead 维护；需要脚本请报告）。
+- 不需要 git commit（lead 统一提交）。
+- 自测通过后再交付；交付报告要简洁、可核对（命令 + 结果摘要）。
+- 发现契约矛盾或缺失：按最合理的方式实现，并在报告「偏差」一节列明，禁止静默偏离。
