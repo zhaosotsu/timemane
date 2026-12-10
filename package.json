@@ -1,6 +1,6 @@
 {
   "name": "timemane",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
   "type": "module",
   "description": "TimeMane 校园铃声中控台 —— 局域网小爱音箱/Windows/Android 联动打铃",

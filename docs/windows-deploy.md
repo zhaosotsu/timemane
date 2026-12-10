@@ -41,6 +41,8 @@
 
 ## 三、首次启动
 
+> **更省事的办法**：不想装 Node.js、不想看黑窗口，可以用单文件 **`TimeMane.exe`**（内置 Node.js 运行时，双击即用）：放到桌面/普通文件夹，双击后自动解压到 `%LOCALAPPDATA%\TimeMane` 并打开中控台；首次启动可导入原有 `data` 配置，维护命令有 `--stop / --status / --doctor / --autostart`。详见 [exe.md](exe.md)。下面是「项目文件夹 + Node」的传统方式。
+
 ### 1. 放置项目文件
 
 把 `timemane` 文件夹整个放到本机磁盘，例如 `D:\timemane`。
@@ -224,6 +226,8 @@ netsh advfirewall firewall add rule name="TimeMane 8443 HTTPS" dir=in action=all
 4. 重启电脑验证：开机 → 自动登录 → 服务器自动启动 → 手机打开中控台能访问、到点能响。
 
 > **维护命令**：停止 `tools\stop-server.bat`；卸载自启 `tools\autostart-remove.bat`；体检 `tools\doctor.bat`；看状态 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\autostart.ps1 -Status`。
+>
+> **用单文件 exe 版**：安装自启用 `TimeMane.exe --autostart`，停止 `TimeMane.exe --stop`，体检 `TimeMane.exe --doctor`（原理相同，只是入口换成 exe），见 [exe.md](exe.md)。
 
 > **为什么必须「登录后」启动**：打铃要用电脑声卡，Windows 只有在**用户登录后的交互会话**里才有声音。做成「不管用户是否登录都运行」的计划任务/服务，会跑在没有声卡的会话里——日志显示成功，但电脑不响。只有**完全依赖 DLNA 音箱、不用电脑声卡**时，才可以无人值守运行。
 
@@ -374,7 +378,7 @@ v1.2 起，服务器启动时会做两件事，让同一 WiFi 的设备用「好
 | 每周 | 中控台「日志」看一眼：有没有 `fail` / `error`；导出一次备份 |
 | 每学期开学前 | 更新作息表、设置学期起止、录入调休/假日；对每个音箱点一次「测试播放」 |
 | 放假前 | 导出备份；确认假期调休设置（假日不执行常规铃声） |
-| 程序升级 | 停服 → 替换程序文件（**保留 `data/`**）→ 启动 → 看一眼日志 |
+| 程序升级 | 停服 → 替换程序文件（**保留 `data/`**）→ 启动 → 看一眼日志；exe 版直接用新 `TimeMane.exe` 覆盖旧文件即可（数据在 `%LOCALAPPDATA%\TimeMane\app\data`，不会丢） |
 
 > **每月体检**：双击 `tools\doctor.bat`，确认「开机自启 / 自动登录 / 睡眠 / 声卡 / 最近日志」都没问题；只用电脑打铃的部署，详见 [pc-only.md](pc-only.md)。
 
@@ -398,13 +402,14 @@ v1.2 起，服务器启动时会做两件事，让同一 WiFi 的设备用「好
 - [ ] 重启电脑后服务器能自动起来（`tools\autostart.bat` + 自动登录）
 - [ ] `tools\doctor.bat` 体检：没有「问题」项
 - [ ] 导出备份文件成功
+- [ ] （用 exe 版时）双击 `TimeMane.exe` 能打开中控台、`TimeMane.exe --stop` 能停、`TimeMane.exe --doctor` 能体检
 - [ ] （维护者）`npm test`（即 `node --test`）全部通过
 
 ---
 
 ## 十二、常见问题
 
-遇到具体现象，先查 [faq.md](faq.md)：无声音、找不到音箱、倒计时不动、补播、静音/模拟、上传格式、备份恢复、忘记 PIN、日志解读、端口占用都有对应章节。
+遇到具体现象，先查 [faq.md](faq.md)：无声音、找不到音箱、倒计时不动、补播、静音/模拟、上传格式、备份恢复、忘记 PIN、日志解读、端口占用都有对应章节。想要「一个 exe 双击就用」或问「为什么没有 APK」，见 [exe.md](exe.md)。
 
 > **最后提醒**：正式启用前至少**提前一天**把作息表和调休录入好，并做一次「测试播放 + 到点演练」。打铃是刚性需求，宁可多测一次。
 

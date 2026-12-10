@@ -77,19 +77,29 @@ function Format-Seconds([int]$seconds) {
 
 # ----------------------------------------------------------------- 1. 环境
 Write-Head '1. 运行环境'
+$bundledNode = Join-Path $root 'node\node.exe'
 $nodeVersion = ''
-try { $nodeVersion = (node -v) } catch { $nodeVersion = '' }
+try {
+  if (Test-Path $bundledNode) {
+    $nodeVersion = (& $bundledNode -v)
+  } else {
+    $nodeVersion = (node -v)
+  }
+} catch {
+  $nodeVersion = ''
+}
 if ($nodeVersion) {
   $major = 0
   $m = [regex]::Match($nodeVersion, 'v(\d+)')
   if ($m.Success) { $major = [int]$m.Groups[1].Value }
+  $nodeLabel = if (Test-Path $bundledNode) { '（TimeMane 内置运行时）' } else { '' }
   if ($major -ge 20) {
-    Write-Ok ('Node.js ' + $nodeVersion)
+    Write-Ok ('Node.js ' + $nodeVersion + $nodeLabel)
   } else {
     Write-Bad ('Node.js 版本过低：' + $nodeVersion + '（需要 20 以上）') '请升级 Node.js：https://nodejs.org/zh-cn'
   }
 } else {
-  Write-Bad '没有找到 Node.js（命令 node 不可用）' '请安装 Node.js 20 以上版本，装完重开本窗口'
+  Write-Bad '没有找到 Node.js（命令 node 不可用，也没有内置运行时）' '请安装 Node.js 20 以上版本，或改用 TimeMane.exe（内置运行时）'
 }
 
 if (Test-Path (Join-Path $root 'src\server.js')) {

@@ -120,13 +120,19 @@ function Install-Autostart {
     return
   }
 
-  $node = Get-Command node -ErrorAction SilentlyContinue
-  if (-not $node) {
-    Write-Bad '没有找到 Node.js：请先安装 Node.js 20 以上版本，装完重开本窗口'
-    Write-Host '         下载：https://nodejs.org/zh-cn' -ForegroundColor DarkGray
-    return
+  # 优先使用 TimeMane.exe 自带的 Node.js 运行时（app\node\node.exe），其次才用系统安装的 node
+  $bundledNode = Join-Path $root 'node\node.exe'
+  if (Test-Path $bundledNode) {
+    Write-Ok ('使用内置 Node.js：' + (& $bundledNode -v))
+  } else {
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $node) {
+      Write-Bad '没有找到 Node.js：请先安装 Node.js 20 以上版本，装完重开本窗口'
+      Write-Host '         下载：https://nodejs.org/zh-cn' -ForegroundColor DarkGray
+      return
+    }
+    Write-Ok ('Node.js 已安装：' + (node -v))
   }
-  Write-Ok ('Node.js 已安装：' + (node -v))
 
   if (-not (Test-Path $startupDir)) {
     New-Item -ItemType Directory -Force -Path $startupDir | Out-Null

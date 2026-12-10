@@ -20,7 +20,8 @@
 | 看不懂日志 | [9. 日志解读](#9-日志怎么看) |
 | 启动报端口被占用 | [10. 端口占用](#10-端口被占用) |
 | 小爱不支持 DLNA，想让音箱到点出声 | [12. 小爱语音播报](#12-小爱音箱不支持-dlna怎么让它响) |
-| 干脆只用电脑打铃 / 到点不响 / 重启后不响 | [15. 只用电脑打铃](#15-小爱不能放铃声干脆只用电脑打铃)
+| 干脆只用电脑打铃 / 到点不响 / 重启后不响 | [15. 只用电脑打铃](#15-小爱不能放铃声干脆只用电脑打铃) |
+| 想要一个 exe 双击就用 / 手机上能不能装 apk | [16. EXE 打包与 APK](#16-exe-打包与-apk) |
 | 好记地址 timemane.local 打不开 | [13. 好记地址](#13-好记地址timemanelocal打不开怎么办) |
 | 手机喊话没声音 / 点「开始说话」没反应 | [14. 实时喊话](#14-实时喊话没声音--手机点开始说话没反应) |
 | 其他杂项 | [11. 其他问题](#11-其他问题) |
@@ -404,6 +405,41 @@ node src/server.js
 | 小爱还能用吗 | 可以同时开「小爱语音播报」：到点电脑放铃声，小爱朗读「第一节上课」（需外网） |
 
 > 一键体检：双击 `tools\doctor.bat`，会检查 服务器 / 自启 / 自动登录 / 睡眠 / 声卡 / 配置 / 最近日志，并打印修复命令。完整方案见 [pc-only.md](pc-only.md)。
+
+---
+
+## 16. EXE 打包与 APK
+
+### 想要一个 exe，双击就能打铃？
+
+可以。项目自带打包脚本，产物是**单文件 `TimeMane.exe`（约 41 MB）**，内置 Node.js 运行时，**目标电脑不用装 Node**：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-exe.ps1
+# 输出：dist\TimeMane.exe
+```
+
+用法：把 exe 放到桌面/普通文件夹 → 双击 → 首次自动解压到 `%LOCALAPPDATA%\TimeMane\app` 并打开中控台 → 之后后台运行（无黑窗口）。
+
+| 命令 | 作用 |
+| --- | --- |
+| `TimeMane.exe` | 启动（已启动则只打开浏览器） |
+| `TimeMane.exe --silent` | 只后台启动（开机自启） |
+| `TimeMane.exe --stop` / `--status` / `--doctor` | 停止 / 状态 / 体检 |
+| `TimeMane.exe --autostart` / `--autostart-off` | 安装 / 卸载开机自启 |
+| `TimeMane.exe --import-data "原项目\data"` | 首次启动导入原配置 |
+
+数据在 `%LOCALAPPDATA%\TimeMane\app\data`；启动器日志在 `%LOCALAPPDATA%\TimeMane\launcher.log`。完整说明见 [exe.md](exe.md)。
+
+### 为什么没有 APK？手机上怎么像 App 一样用？
+
+中控台是局域网网页，**手机只是遥控器**，不需要 APK：
+
+1. 手机连同一 WiFi，浏览器打开 `http://timemane.local`（或 `http://电脑IP:8787`）；
+2. 浏览器菜单 →「添加到主屏幕 / 安装应用」，桌面出现图标，全屏打开，体验接近 App（PWA，项目已内置）；
+3. 升级不用重装，刷新网页即可。
+
+做 APK 只能是「WebView 壳」：效果和添加到主屏幕一样，但多出签名、分发、更新成本；而且它仍然要求电脑上的服务器开着，不能脱离服务器单独打铃。详见 [exe.md 第五节](exe.md)。
 
 ---
 

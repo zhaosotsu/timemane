@@ -36,6 +36,7 @@ timemane/
 ├─ README.md                 [docs]  用户文档（中文，含小爱 DLNA 教程）
 ├─ start-windows.bat         [docs]  Windows 一键启动
 ├─ start.sh                  [docs]  Linux/macOS/Termux 启动
+├─ dist/                     [build] 打包产物 TimeMane.exe（不入库）
 ├─ assets/bells/             [lead]  内置铃声（.wav + .mp3）与 manifest.json
 ├─ data/                     [runtime] 运行期状态、上传文件、secret（不入库）
 ├─ examples/state.sample.json[lead]  状态样例（文档/测试用）
@@ -62,7 +63,7 @@ timemane/
 │  └─ web/                   [backend] 可选：静态文件服务工具（也可并入 server.js）
 ├─ public/                   [frontend] 中控台 SPA（index.html/app.js/...）
 ├─ test/                     [按任务] node:test 单测与集成测试
-├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js / xiaomi-auth.js
+├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js / xiaomi-auth.js / build-exe.ps1（单文件 exe 打包）/ launcher/TimeMane.cs（启动器源码）/ autostart.bat / doctor.bat / fix-sleep.bat
 └─ docs/                     [docs] 细分文档（使用手册、小爱 DLNA、小爱语音播报、Android、Windows 部署、FAQ）
 ```
 
@@ -396,6 +397,7 @@ player.discover({ timeoutMs })
 - 实时喊话：采集用 `getUserMedia` + AudioWorklet（回退 ScriptProcessor），发送 16kHz/16bit 单声道 30ms PCM；播放端用 WebAudio 按 120ms 抖动缓冲排程播放（`src` 端 `public/js/talk-client.js`）；离开页面（hash 变化/pagehide）必须停止麦克风、关闭 WS、释放 Wake Lock；页面重渲染不得中断正在进行的说话（状态放模块级）。
 - 铃声库：「适用于…」弹窗只能**新增**使用该铃声的日程（已在用的锁定，取消请到作息表换铃），应用走 `POST /api/schedules/bulk` `{action:"bell", ids, bellId}`；卡片 `⋯` 菜单复用 `openPopover`。
 - 只用电脑打铃：`tools\autostart.bat` 在用户「启动」文件夹写入 `TimeMane 校园铃声中控台.lnk`（目标 `wscript.exe` + `tools\start-hidden.vbs`，静默后台启动，日志写 `data\server.log`）；不得使用「不管用户是否登录」的计划任务来跑本机声卡（Session 0 无音频）。`tools\doctor.bat` 只读体检（服务器/自启/自动登录/睡眠/声卡/配置/日志），不得修改系统设置；关闭睡眠由 `tools\fix-sleep.bat` 在用户确认 UAC 后执行 `powercfg`。
+- 单文件 EXE：`tools\launcher\TimeMane.cs`（WinForms，C# 5 语法、零外部依赖）首次运行把内嵌 zip（`src/public/assets/docs/tools` + 内置 `node.exe`）解压到 `%LOCALAPPDATA%\TimeMane\app`（可用 `TIMEMANE_HOME` 改位置），然后经 `tools\start-hidden.vbs` 后台启动、健康检查通过后打开浏览器，并把 `--silent/--stop/--status/--doctor/--autostart/--autostart-off/--import-data` 转发给原脚本；启动器日志写 `%LOCALAPPDATA%\TimeMane\launcher.log`。`tools\start-hidden.vbs`、`tools\autostart.ps1`、`tools\doctor.ps1` 必须优先使用 `<root>\node\node.exe` 内置运行时，没有才回退系统 `node`。打包由 `tools\build-exe.ps1` 用 Windows 自带 csc.exe（.NET Framework 4.x，`System.IO.Compression(.FileSystem)` + WinForms）完成，产物 `dist\TimeMane.exe` 不入库。手机端不提供 APK，统一走 PWA（manifest + 添加到主屏幕）。
 - 代码注释用中文。
 
 ## 11. 文档（`README.md` + `docs/`）要求
@@ -412,6 +414,7 @@ player.discover({ timeoutMs })
 8. `docs/xiaomi-tts.md`：小爱云端语音播报（可选通道）：适用型号、账号凭据准备、启用步骤、限制与排错。
 9. `docs/phone-talk.md`：实时喊话：原理与限制、HTTPS 证书生成（`tools/make-cert.bat`）、播放端使用、手机访问、延迟/音质、排错表与安全说明。
 10. `docs/pc-only.md`：只用电脑打铃：方案对比（电脑声卡 / DLNA 音箱 / 小爱云端播报 / 闲置手机 / 蓝牙）、接线、防睡眠（`tools\fix-sleep.bat`）、开机自启与自动登录（`tools\autostart.bat`）、`tools\doctor.bat` 体检项目与「失效」排查表、维护命令。
+11. `docs/exe.md`：单文件 EXE：使用（双击/首次导入配置/放对目录）、命令表（`--silent/--stop/--status/--doctor/--autostart/--autostart-off/--import-data`）、数据位置与备份迁移、更新卸载、自己构建（`tools\build-exe.ps1`）、为什么没有 APK（PWA 说明）、常见问题（双击没反应/首次慢/端口/换目录）。
 
 文档中链接真实可信（可引用小米官方帮助页等），命令与文件名必须和仓库一致。`.bat`/`.sh` 要能用（UTF-8、检测 node、提示地址）。
 
@@ -423,6 +426,7 @@ player.discover({ timeoutMs })
 - 实时喊话集成测试：Node 内置 WebSocket 客户端模拟 talk/play，覆盖二进制音频转发、presence 状态、TALKER_BUSY、同 clientId 重连替换、PIN 开启后未授权 401 / 带 token 可连。
 - HTTPS：`tools/make-cert.ps1` 生成的证书（`data/certs/server.pfx`）能在 8443 端口启动 `https` 与 `wss`；无证书时服务照常启动且 `httpsReady=false`。
 - 只用电脑打铃：`tools\autostart.ps1`（安装/卸载/状态/停止）在 Windows PowerShell 5.1 下可运行，快捷方式指向 `tools\start-hidden.vbs`；`tools\doctor.ps1` 只读输出体检结果且不修改系统设置；`tools\fix-sleep.bat` 通过 UAC 自提权执行 `powercfg`。
+- 单文件 EXE：`tools\build-exe.ps1` 构建成功产出 `dist\TimeMane.exe`；`TimeMane.exe --silent` 能首次解压并启动（`/api/health` 返回 `name=timemane` 与当前版本）、`--stop` 能停止、`--import-data <dir>` 能导入原 `data`；内置 `node\node.exe` 被 `start-hidden.vbs` 优先使用；启动器源码在 Windows 自带 csc（.NET Framework 4.x）下编译通过。
 - 调度器单测（lead）：日历覆盖、周末/调休、skip/extra、fired 去重、宽限补播、next 跨天、时区本地时间正确。
 - 前端：Chrome 无报错打开（控制台 error 为空），主要流程手工可用；`/manifest.webmanifest` 与 `/sw.js` 可访问；移动端 375px 无横向滚动。
 - 所有 Agent 完成后在报告里列出：改动文件、运行过的命令与结果、未解决风险、给 lead 的集成注意事项。

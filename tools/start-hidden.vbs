@@ -3,7 +3,7 @@
 ' Used by the Windows Startup shortcut created by tools\autostart.bat
 Option Explicit
 
-Dim fso, shell, root, dataDir, logFile, cmd
+Dim fso, shell, root, dataDir, logFile, cmd, nodeCmd
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set shell = CreateObject("WScript.Shell")
 
@@ -14,5 +14,13 @@ dataDir = root & "\data"
 If Not fso.FolderExists(dataDir) Then fso.CreateFolder dataDir
 logFile = dataDir & "\server.log"
 
-cmd = "cmd /c echo. >> """ & logFile & """ & echo [TimeMane] server start >> """ & logFile & """ & node src\server.js >> """ & logFile & """ 2>&1"
+' Prefer the bundled Node.js runtime shipped inside TimeMane.exe (app\node\node.exe),
+' so the exe does not require Node.js to be installed. Fall back to "node" on PATH.
+If fso.FileExists(root & "\node\node.exe") Then
+  nodeCmd = """" & root & "\node\node.exe"""
+Else
+  nodeCmd = "node"
+End If
+
+cmd = "cmd /c echo. >> """ & logFile & """ & echo [TimeMane] server start >> """ & logFile & """ & " & nodeCmd & " src\server.js >> """ & logFile & """ 2>&1"
 shell.Run cmd, 0, False

@@ -21,6 +21,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | 🔄 实时同步 | Windows 和 Android 通过 SSE 长连接实时联动，改一处全部端立即刷新，倒计时以服务器时间为准 |
 | 🔇 全局静音 / 模拟 | 静音：到点记录日志但不发声；模拟模式：完全不发包，只走流程，适合演示和排错 |
 | 🖥️ 本机声卡打铃 | 没有可用音箱时，到点直接用服务器电脑的声卡出声（`localFallback`）——只用一台电脑也能可靠打铃；配套 `tools\autostart.bat` 开机自启、`tools\doctor.bat` 一键体检、`tools\fix-sleep.bat` 关闭自动睡眠，见 [docs/pc-only.md](docs/pc-only.md) |
+| 📦 单文件 EXE | 不想装 Node、不想看黑窗口？可构建成 **41 MB 的 `TimeMane.exe`**（内置 Node.js 运行时）：双击启动、自动解压、首次可导入原配置，维护命令 `--stop / --status / --doctor / --autostart` 全在 exe 里，见 [docs/exe.md](docs/exe.md) |
 | 🌐 好记地址 | 内置 mDNS 广播，同一 WiFi 下用 **<http://timemane.local>** 打开（Windows 与 Android 12+ 原生支持，免记 IP、免改 hosts/DNS；也可回到 IP 地址） |
 | 🎨 外观主题 | 默认浅色，可一键切换深色或跟随系统（顶栏太阳/月亮按钮、设置 → 外观），切换带平滑动效；手机、电脑可各自设置 |
 | 🗣️ 小爱语音播报（可选） | 不支持 DLNA 的小爱音箱，可通过小米云端在打铃时**朗读日程名**（需联网，默认关闭），见 [docs/xiaomi-tts.md](docs/xiaomi-tts.md) |
@@ -103,6 +104,8 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 
 > 前置条件：Windows 10/11 电脑一台（建议常开、接网线或稳定 WiFi）、Node.js 20 或更高版本、支持 DLNA 的小爱音箱。详细步骤见 [docs/windows-deploy.md](docs/windows-deploy.md)。
 
+> ✨ **不想装 Node.js？** 可以直接用单文件版 **`TimeMane.exe`**（内置 Node.js 运行时，双击就能用，不需要命令行），见 [docs/exe.md](docs/exe.md)。下面 7 步是「项目文件夹版」的流程。
+
 1. **装 Node.js（只需一次）**：打开 <https://nodejs.org/zh-cn> 下载 LTS 版本，一路「下一步」安装完即可。
 2. **启动服务器**：双击项目目录里的 **`start-windows.bat`**。窗口会显示本机地址、局域网（手机）访问地址和音箱数量，**不要关掉这个黑窗口**。
 3. **电脑打开中控台**：浏览器访问 <http://127.0.0.1:8787>。
@@ -121,7 +124,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 
 ### Windows（服务器 + 主中控台）
 
-- **启动**：双击 `start-windows.bat`（等价于命令行 `node src/server.js`）。
+- **启动**：双击 `start-windows.bat`（等价于命令行 `node src/server.js`）；或双击 `TimeMane.exe`（单文件版，内置运行时，见 [docs/exe.md](docs/exe.md)）。
 - **访问**：<http://127.0.0.1:8787>；同一 WiFi 的其他电脑/手机用 **<http://timemane.local>**（默认同时监听 80 端口，免写端口号）。
 - **保持运行**：电脑不能休眠 / 关机；建议设置开机自启，见 [docs/windows-deploy.md](docs/windows-deploy.md)。
 - **防火墙**：首次启动时允许 Node.js 通过防火墙；否则手机和小爱音箱都连不上，见 [docs/windows-deploy.md](docs/windows-deploy.md) 的防火墙章节。
@@ -145,6 +148,7 @@ timemane/
 ├─ package.json               项目配置（零第三方运行时依赖）
 ├─ start-windows.bat          Windows 一键启动
 ├─ start.sh                   macOS / Linux / Termux 启动
+├─ dist/                      打包产物：TimeMane.exe（构建后生成，不入库）
 ├─ assets/bells/              内置铃声（.wav + .mp3）与 manifest.json
 ├─ data/                      运行期数据（自动生成，需备份）
 │  ├─ state.json              全部状态：作息表/铃声/音箱/日历/日志
@@ -163,10 +167,11 @@ timemane/
 │  ├─ player/                 播放编排、SSDP 发现、DLNA、本机播放
 │  └─ xiaomi/                 可选：小爱云端语音播报（云接口签名、TTS 编排）
 ├─ test/                      node:test 单元/集成测试
-├─ tools/                     构建/运维工具：铃声/图标构建、冒烟测试、截图、小米账号导入、HTTPS 证书、开机自启（autostart.bat）、电脑体检（doctor.bat）、关睡眠（fix-sleep.bat）
+├─ tools/                     构建/运维工具：铃声/图标构建、冒烟测试、截图、小米账号导入、HTTPS 证书、开机自启（autostart.bat）、电脑体检（doctor.bat）、关睡眠（fix-sleep.bat）、单文件 EXE 打包（build-exe.ps1 + launcher/）
 └─ docs/                      细分文档
    ├─ usage.md                使用手册：首次配置、日常操作、场景速查
    ├─ pc-only.md              只用电脑打铃：接线、防睡眠、开机自启、体检与失效排查
+   ├─ exe.md                  单文件 EXE：使用、参数、数据位置、构建；为什么没有 APK（PWA 说明）
    ├─ xiaoai-dlna.md          小爱音箱 DLNA 原理、型号、排查
    ├─ xiaomi-tts.md           不支持 DLNA 时的云端语音播报（可选）
    ├─ phone-talk.md           手机实时喊话：证书、播放端、使用与排错
@@ -193,7 +198,7 @@ timemane/
 - **日常备份**：中控台「设置」→「导出备份」，下载一个 JSON 文件，放到网盘/U 盘即可。
 - **完整备份**：停止服务器后，把整个 `data/` 文件夹拷走（`state.json` + 上传的铃声 + `secret.txt`）。
 - **恢复**：中控台「设置」→「导入备份」选择 JSON；或停服后把备份的 `data/` 覆盖回项目目录，再启动。
-- **换电脑迁移**：拷 `data/` 到新电脑项目目录 → 装 Node → 双击 `start-windows.bat`。若只想带作息表，用「导出备份 / 导入备份」更干净。
+- **换电脑迁移**：项目版拷 `data/` 到新电脑项目目录 → 装 Node → 双击 `start-windows.bat`；exe 版把 `data/` 放到 `%LOCALAPPDATA%\TimeMane\app\data` 或首次启动用 `--import-data` 导入。若只想带作息表，用「导出备份 / 导入备份」更干净。
 
 > **提示**：请在**全校正式使用前**做一次备份演练：导出一份、清空一条无关日程、再导入，确认恢复流程可用。
 
@@ -205,6 +210,7 @@ timemane/
 | --- | --- | --- |
 | [docs/usage.md](docs/usage.md) | 第一次使用的老师 | 10 分钟上线、首次配置逐步操作、日常使用、按场景查操作、定期检查清单 |
 | [docs/pc-only.md](docs/pc-only.md) | 小爱不能联动 / 只用电脑打铃 | 方案对比、音箱接线、防睡眠、开机自启与自动登录、`tools\doctor.bat` 体检、失效排查 |
+| [docs/exe.md](docs/exe.md) | 不想装 Node / 想给别的电脑部署 | 单文件 `TimeMane.exe`：双击即用、`--stop/--status/--doctor/--autostart` 命令、首次导入配置、数据位置、自己构建；为什么没有 APK、手机用 PWA |
 | [docs/xiaomi-tts.md](docs/xiaomi-tts.md) | 小爱不支持 DLNA 的老师 | 云端语音播报的账号准备、启用步骤、限制与排错 |
 | [docs/phone-talk.md](docs/phone-talk.md) | 想用手机喊话的老师 | 实时喊话原理、HTTPS 证书生成、播放端、使用步骤与排错 |
 | [docs/windows-deploy.md](docs/windows-deploy.md) | 电教/总务老师 | Node 安装、双击启动、防火墙（TCP 8787 / SSDP UDP 1900）、固定 IP、开机自启、数据目录、改端口 |
@@ -223,6 +229,7 @@ timemane/
 | 「发现音箱」找不到设备 | [faq.md 第 2 节](docs/faq.md) 和 [xiaoai-dlna.md 排查章节](docs/xiaoai-dlna.md) |
 | 小爱不支持 DLNA，想让它到点出声 | [xiaoai-dlna.md · 方案 F](docs/xiaoai-dlna.md) 或 [xiaomi-tts.md](docs/xiaomi-tts.md)（语音播报，非铃声） |
 | 干脆只用电脑打铃 / 到点不响、重启后不响 | [pc-only.md](docs/pc-only.md)：先跑 `tools\doctor.bat` 体检，再 `tools\autostart.bat` + `tools\fix-sleep.bat` |
+| 想要一个 exe 双击就用 / 有没有 APK | [exe.md](docs/exe.md)：单文件 `TimeMane.exe`（内置 Node）、以及手机为什么用 PWA 不用 APK |
 | 倒计时不动 / 手机和电脑不同步 | [faq.md 第 3 节](docs/faq.md) |
 | 服务器重启后错过的铃声补播了 | [faq.md 第 4 节 · 补播](docs/faq.md)（正常行为） |
 | 想只看日志不发声（演示/排错） | 设置里打开「全局静音」或「模拟模式」，见 [faq.md 第 5 节](docs/faq.md) |

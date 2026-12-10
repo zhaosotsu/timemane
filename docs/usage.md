@@ -33,6 +33,8 @@
 
 ### 第 1 步：启动服务器（1 分钟）
 
+> **不想装 Node.js？** 用单文件 **`TimeMane.exe`**（内置运行时）双击即可，免命令行、无黑窗口，维护命令有 `--stop / --status / --doctor`，见 [exe.md](exe.md)。下面按项目文件夹版说明。
+
 1. 确认电脑已装 **Node.js 20 或更高版本**（只需装一次，[nodejs.org/zh-cn](https://nodejs.org/zh-cn) 下载 LTS）。
 2. 双击项目目录里的 **`start-windows.bat`**。
 3. 黑色窗口会依次显示：
@@ -321,6 +323,7 @@
    - Chrome：右上角 **⋮** →「添加到主屏幕 / 安装应用」；
    - 小米浏览器等其他浏览器：菜单里找「添加到主屏幕 / 添加到桌面」；
    - 详细步骤见 [android.md](android.md)。
+   > 手机**不需要装 APK**：「添加到主屏幕」已经等于 App 体验（PWA，项目内置 manifest 和图标）；真要 APK 也只是网页壳，见 [exe.md 第五节](exe.md)。
 4. 手机能做什么、不能做什么：
 
 | 能 | 不能 |
@@ -398,6 +401,7 @@ PIN 只以哈希保存在服务器的 `data/state.json` 里，**没有默认万�
 16. **好记地址 `timemane.local` 打不开**：手机需 Android 12+ 且和电脑在同一 WiFi（别用访客网络/流量）；浏览器若把它当搜索词，输入 `http://timemane.local/`（带斜杠）。万一打不开，直接用启动窗口打印的 IP 地址——IP 永远可用。排错见 [faq.md 第 13 节](faq.md)。
 17. **喊话要 HTTPS**：手机浏览器只在 HTTPS 下允许用麦克风。第一次用之前先在电脑上双击 `tools\make-cert.bat` 生成证书并重启服务，然后手机用 `https://<电脑IP>:8443` 打开「喊话」页。详见 [phone-talk.md](phone-talk.md)。
 18. **电脑睡眠 / 没设开机自启 = 到点不响**：电脑可以关屏、锁屏，但**不能睡眠/休眠/关机**。双击 `tools\fix-sleep.bat` 关闭自动睡眠，`tools\autostart.bat` 设开机自启（配合 Windows 自动登录）；拿不准时双击 `tools\doctor.bat` 体检。详见 [pc-only.md](pc-only.md)。
+19. **用 exe 版时数据在别处**：`TimeMane.exe` 版的配置和上传铃声在 `%LOCALAPPDATA%\TimeMane\app\data`，不在项目文件夹的 `data/` 里；备份/迁移要拷这个目录（或首次启动用 `--import-data` 导入原配置）。详见 [exe.md](exe.md)。
 
 ---
 
@@ -412,6 +416,7 @@ PIN 只以哈希保存在服务器的 `data/state.json` 里，**没有默认万�
 | [xiaomi-tts.md](xiaomi-tts.md) | 不支持 DLNA 时的云端语音播报：账号准备、启用、限制与排错 |
 | [phone-talk.md](phone-talk.md) | 手机实时喊话：HTTPS 证书生成、播放端、使用步骤与排错 |
 | [pc-only.md](pc-only.md) | 只用电脑打铃：方案对比、接线、防睡眠、开机自启、`tools\doctor.bat` 体检与失效排查 |
+| [exe.md](exe.md) | 单文件 `TimeMane.exe`：双击即用、维护命令、数据位置、自己构建；为什么没有 APK |
 | [faq.md](faq.md) | 无声音、找不到音箱、倒计时不动、补播、备份、忘记 PIN、日志解读、端口占用 |
 | [api.md](api.md) | HTTP 接口、鉴权、音频 Range、SSE 事件（维护/二次开发） |
 

@@ -65,6 +65,9 @@
 > 交互会话里才有声音。做成「不管用户是否登录都运行」的计划任务，会跑在没有声卡的后台会话，
 > 日志显示成功但电脑不响 —— 这是很常见的坑。
 
+> **用单文件 exe 版时更简单**：`TimeMane.exe --autostart` 一条命令装好自启（同样静默、无黑窗口），
+> 数据在 `%LOCALAPPDATA%\TimeMane\app\data`，见 [exe.md](exe.md)。
+
 ### 3）自动登录（重启后不用手动输密码）
 
 Win + R → 输入 `netplwiz` → 取消勾选「要使用本计算机，用户必须输入用户名和密码」→ 确定并输入一次密码。
@@ -147,6 +150,7 @@ Win + R → 输入 `netplwiz` → 取消勾选「要使用本计算机，用户�
 
 | 文档 | 内容 |
 | --- | --- |
+| [exe.md](exe.md) | 单文件 `TimeMane.exe`：双击即用、`--autostart/--doctor/--stop`、数据位置；为什么没有 APK |
 | [windows-deploy.md](windows-deploy.md) | 安装 Node、防火墙、固定 IP、开机自启与改端口 |
 | [faq.md](faq.md) | 无声音、找不到音箱、日志解读等常见问题 |
 | [xiaoai-dlna.md](xiaoai-dlna.md) | 小爱 DLNA 支持型号与替代方案 |
