@@ -4611,3 +4611,224 @@ input[type="number"].input {
     white-space: normal;
   }
 }
+
+/* ==================== 铃声库：卡片「适用于」与菜单 ==================== */
+
+/* 卡片底部主入口：适用于 N 条 */
+.bell-apply-btn {
+  gap: 5px;
+}
+.bell-usage-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.bell-usage {
+  color: var(--muted);
+}
+.bell-usage.is-on {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--green-text);
+}
+
+/* 卡片右上角 ⋯ 菜单 */
+.bell-menu-btn {
+  flex: none;
+}
+.bell-menu-pop {
+  padding: 0;
+}
+.bell-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  width: 248px;
+  max-width: calc(100vw - 24px);
+  padding: 6px;
+}
+.bell-menu-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 9px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-soft);
+  text-align: left;
+}
+.bell-menu-item:hover:not([disabled]) {
+  background: var(--panel-hover);
+  border-color: var(--line-soft);
+}
+.bell-menu-item[disabled] {
+  opacity: 0.45;
+  cursor: default;
+}
+.bell-menu-item.is-danger {
+  color: var(--red-text);
+}
+.bell-menu-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: 8px;
+  background: var(--tint-3);
+  color: inherit;
+}
+.bell-menu-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.bell-menu-label {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.bell-menu-hint {
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+/* -------------------- 「适用于…」对话框 -------------------- */
+
+.apply-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.apply-tip {
+  margin: 0;
+  line-height: 1.6;
+}
+.apply-search {
+  width: 100%;
+}
+.apply-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.apply-list-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.apply-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(46vh, 400px);
+  overflow: auto;
+  padding-right: 2px;
+}
+.apply-row {
+  display: grid;
+  grid-template-columns: auto 48px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: background var(--dur-1) var(--ease-out), border-color var(--dur-1) var(--ease-out);
+}
+.apply-row:hover {
+  background: var(--panel-hover);
+  border-color: var(--line);
+}
+.apply-row.is-picked {
+  border-color: rgba(34, 211, 238, 0.4);
+  background: rgba(34, 211, 238, 0.07);
+}
+.apply-row.is-locked {
+  cursor: default;
+}
+.apply-check {
+  display: inline-flex;
+  align-items: center;
+}
+.apply-time {
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--text-soft);
+  font-variant-numeric: tabular-nums;
+}
+.apply-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.apply-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.apply-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.apply-dot {
+  color: var(--faint);
+}
+.apply-current.is-on {
+  color: var(--green-text);
+}
+.apply-empty {
+  margin: 0;
+}
+.apply-foot-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.apply-bulk-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.apply-summary {
+  line-height: 1.45;
+}
+
+/* 窄屏：适用于对话框列表与行布局压缩 */
+@media (max-width: 620px) {
+  .apply-row {
+    grid-template-columns: auto 42px minmax(0, 1fr);
+    row-gap: 3px;
+    padding: 8px;
+  }
+  .apply-row > .badge {
+    display: none;
+  }
+  .apply-list {
+    max-height: 34vh;
+  }
+  .bell-menu {
+    width: 232px;
+  }
+}
+
