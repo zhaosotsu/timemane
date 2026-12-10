@@ -2,7 +2,7 @@
  * 电脑播放端页面：接收手机麦克风音频并用本机声卡播放
  * 独立小窗口运行（由「喊话」页打开），关掉窗口即停止接收。
  */
-import { TalkSocket, createPlayer } from './talk-client.js';
+import { TalkSocket, createPlayer, playTestTone } from './talk-client.js';
 import { getClientId } from './presence.js';
 
 const VOLUME_KEY = 'timemane-talk-volume';
@@ -17,6 +17,9 @@ const els = {
   volume: document.getElementById('volume'),
   volumeLabel: document.getElementById('volume-label'),
   err: document.getElementById('err-text'),
+  rxText: document.getElementById('rx-text'),
+  testBtn: document.getElementById('test-tone-btn'),
+  testHint: document.getElementById('test-hint'),
 };
 
 const bars = [];
@@ -105,6 +108,24 @@ const player = createPlayer({
   },
 });
 
+// 诊断：已接收帧数（显示在窗口底部，方便判断是「没收到音频」还是「收到了但电脑没出声」）
+let dataFrames = 0;
+let dataBytes = 0;
+window.__tmPlayerDebug = () => ({
+  started,
+  connected: Boolean(socket?.connected),
+  dataFrames,
+  dataBytes,
+  ...player.debug,
+});
+setInterval(() => {
+  if (!els.rxText) return;
+  const info = player.debug;
+  els.rxText.textContent = started
+    ? `已接收 ${dataFrames} 帧 · 音频输出 ${info.contextState}（${info.sampleRate}Hz）`
+    : `未开始接收 · 音频输出 ${info.contextState}`;
+}, 1000);
+
 function ensureSocket() {
   if (socket) return;
   socket = new TalkSocket({
@@ -122,6 +143,11 @@ function ensureSocket() {
     },
     onError: (message) => {
       showError(message);
+    },
+    onAudio: (buffer) => {
+      dataFrames += 1;
+      dataBytes += buffer?.byteLength || 0;
+      player.push(buffer);
     },
     onClose: () => {
       setConnection(false, '连接断开，正在重连…', 'warn');
@@ -153,6 +179,18 @@ els.toggle.addEventListener('click', async () => {
 
 els.volume.addEventListener('input', () => {
   applyVolume(els.volume.value);
+});
+
+// 测试电脑发声：用来区分「音频没到播放端」还是「电脑/功放没出声」
+els.testBtn?.addEventListener('click', async () => {
+  try {
+    await playTestTone({ durationMs: 900, volume: 0.28 });
+    els.testHint.hidden = false;
+    els.testHint.textContent = '已播放测试音：听到「叮」说明电脑声卡和音量正常；听不到请检查系统音量、输出设备、功放电源。';
+  } catch (error) {
+    els.testHint.hidden = false;
+    els.testHint.textContent = `测试音播放失败：${error?.message || error}`;
+  }
 });
 
 let savedVolume = 100;

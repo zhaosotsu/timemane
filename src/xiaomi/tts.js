@@ -109,6 +109,8 @@ export function createXiaomiTts({ dataDir, logger = console } = {}) {
   let lastAt = '';
   let lastError = '';
   let lastResults = [];
+  // 记录「音量属性不可写」的设备，避免每次播报都白试一次（OH2/LX04 等型号）
+  const volumeUnwritable = new Set();
 
   function status() {
     return {
@@ -172,15 +174,24 @@ export function createXiaomiTts({ dataDir, logger = console } = {}) {
     const results = [];
     for (const device of targets) {
       const startedAt = Date.now();
+      const notes = [];
       try {
-        if (volume !== null && volume !== undefined && device.volume) {
+        if (volume !== null && volume !== undefined && device.volume && !volumeUnwritable.has(device.did)) {
           const volumeValue = Math.max(1, Math.min(100, Math.round(Number(volume) || 60)));
-          await setMiotProperty(client, {
-            did: device.did,
-            siid: device.volume.siid,
-            piid: device.volume.piid,
-            value: volumeValue,
-          });
+          try {
+            await setMiotProperty(client, {
+              did: device.did,
+              siid: device.volume.siid,
+              piid: device.volume.piid,
+              value: volumeValue,
+            });
+          } catch (error) {
+            // 部分型号（如 OH2/LX04）的音量属性不可写（云端报 data type not valid）。
+            // 设音量失败不应阻断播报，继续朗读即可；之后不再重试，减少延迟。
+            volumeUnwritable.add(device.did);
+            notes.push(`设音量失败（该型号不可写，已改用音箱当前音量）`);
+            logger.warn?.(`[TimeMane] 设置「${device.name}」音量失败（已忽略，继续播报）：`, error?.message || error);
+          }
         }
         await runMiotAction(client, {
           did: device.did,
@@ -192,7 +203,7 @@ export function createXiaomiTts({ dataDir, logger = console } = {}) {
           did: device.did,
           name: device.name,
           ok: true,
-          detail: '已发送播报',
+          detail: notes.length ? `已发送播报（${notes.join('；')}）` : '已发送播报',
           tookMs: Date.now() - startedAt,
         });
       } catch (error) {

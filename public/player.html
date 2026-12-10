@@ -126,6 +126,18 @@
       line-height: 1.6;
       color: var(--muted);
     }
+    .player-rx {
+      margin: 0;
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--faint);
+    }
+    .player-test {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--green-text);
+    }
     .player-err {
       margin: 0;
       font-size: 12.5px;
@@ -156,6 +168,7 @@
 
     <div class="player-actions">
       <button class="btn btn-primary" id="toggle-btn" type="button">开始接收声音</button>
+      <button class="btn btn-ghost" id="test-tone-btn" type="button">测试电脑发声</button>
     </div>
 
     <div class="player-volume">
@@ -167,6 +180,9 @@
       <input type="range" class="range" id="volume" min="0" max="100" step="1" value="100" aria-label="播放音量" />
       <span class="range-value" id="volume-label">100%</span>
     </div>
+
+    <p class="player-rx" id="rx-text">未开始接收</p>
+    <p class="player-test" id="test-hint" hidden></p>
 
     <p class="player-hint">
       保持这个窗口开着（可以最小化，但不要关闭），声音会从这台电脑的声卡播放出来。

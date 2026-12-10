@@ -331,6 +331,7 @@ export function createPlayer({ onLevel, onState } = {}) {
   let nextTime = 0;
   let running = false;
   let lastPacketAt = 0;
+  let playedMs = 0;
 
   function ensureContext() {
     if (ctx) return ctx;
@@ -384,6 +385,7 @@ export function createPlayer({ onLevel, onState } = {}) {
     source.connect(gain);
     source.start(nextTime);
     nextTime += audioBuffer.duration;
+    playedMs += audioBuffer.duration * 1000;
     lastPacketAt = now;
     onLevel?.(Math.min(1, peak * 3));
   }
@@ -402,12 +404,60 @@ export function createPlayer({ onLevel, onState } = {}) {
     get lastPacketAt() {
       return lastPacketAt;
     },
+    /** 诊断用：AudioContext 状态与采样率（手机端 16k 采样，播放端需一致） */
+    get debug() {
+      return {
+        running,
+        contextState: ctx ? ctx.state : 'none',
+        sampleRate: ctx ? ctx.sampleRate : 0,
+        nextTime,
+        lastPacketAt,
+        playedMs: Math.round(playedMs),
+      };
+    },
   };
 }
 
 /** 当前页面是否可以用麦克风（HTTPS 或 localhost） */
 export function canUseMicrophone() {
   return Boolean(window.isSecureContext);
+}
+
+/**
+ * 播放一段测试音（用于确认电脑声卡/音量/输出设备是否正常）
+ * 必须在用户手势（点击）里调用
+ */
+export async function playTestTone({ durationMs = 900, volume = 0.28 } = {}) {
+  const ctx = new AudioContext();
+  try {
+    await ctx.resume();
+  } catch {
+    /* 忽略自动播放限制，下面仍尝试播放 */
+  }
+  const gain = ctx.createGain();
+  const now = ctx.currentTime;
+  const duration = Math.max(0.2, Number(durationMs) / 1000);
+  const level = Math.max(0, Math.min(1, Number(volume)));
+  gain.gain.setValueAtTime(0, now);
+  gain.gain.linearRampToValueAtTime(level, now + 0.02);
+  gain.gain.setValueAtTime(level, now + duration - 0.08);
+  gain.gain.linearRampToValueAtTime(0, now + duration);
+  gain.connect(ctx.destination);
+  const osc = ctx.createOscillator();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(660, now);
+  osc.frequency.setValueAtTime(880, now + duration * 0.45);
+  osc.connect(gain);
+  osc.start(now);
+  osc.stop(now + duration);
+  osc.addEventListener('ended', () => {
+    try {
+      ctx.close();
+    } catch {
+      /* 忽略 */
+    }
+  });
+  return true;
 }
 
 export const TALK_AUDIO_FORMAT = { sampleRate: TARGET_SAMPLE_RATE, channels: 1, chunkMs: CHUNK_MS };
