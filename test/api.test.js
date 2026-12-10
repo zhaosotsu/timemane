@@ -139,6 +139,8 @@ test('health / auth / state 基础快照', async () => {
   assert.equal(snapshot.data.runtime.today.date, todayKey());
   assert.ok(Array.isArray(snapshot.data.runtime.next));
   assert.equal(snapshot.data.runtime.server.port, instance.port);
+  assert.deepEqual(snapshot.data.runtime.server.extraPorts, []);
+  assert.equal(snapshot.data.runtime.server.mdnsHost, '');
   assert.equal(typeof snapshot.data.runtime.nowMs, 'number');
   assert.equal(snapshot.data.runtime.scheduler.tickMs, 60000);
 
@@ -761,4 +763,28 @@ test('PIN 设置 / 未授权 / 登录 / 限速 / 取消', async () => {
 
   const openAgain = await call('GET', '/api/state', { auth: false });
   assert.equal(openAgain.status, 200);
+});
+
+test('额外端口别名（如 80）：同一套接口可访问', async () => {
+  const extraDir = fs.mkdtempSync(path.join(os.tmpdir(), 'timemane-extra-'));
+  const extraPort = 20000 + Math.floor(Math.random() * 10000);
+  const extraInstance = await createServer({
+    port: 0,
+    host: '127.0.0.1',
+    dataDir: extraDir,
+    autoDiscover: false,
+    extraPorts: [extraPort],
+  });
+  try {
+    assert.deepEqual(extraInstance.extraPorts, [extraPort]);
+    assert.deepEqual(extraInstance.serverInfo.extraPorts, [extraPort]);
+    const response = await fetch(`http://127.0.0.1:${extraPort}/api/health`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.name, 'timemane');
+  } finally {
+    await extraInstance.close();
+    fs.rmSync(extraDir, { recursive: true, force: true });
+  }
 });

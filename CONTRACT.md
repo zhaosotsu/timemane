@@ -50,6 +50,7 @@ timemane/
 │  ├─ sse.js                 [backend] SSE 广播中心
 │  ├─ presence.js            [backend] 在线中控台设备（Windows/Android）presence
 │  ├─ net.js                 [backend] 局域网 IP、HTTP 请求工具、内网判断
+│  ├─ mdns.js                [backend] 内置 mDNS 本地域名广播（timemane.local，UDP 5353）
 │  ├─ player/
 │  │  ├─ index.js            [backend] 播放编排：目标解析/并发/兜底/日志/playing 状态
 │  │  ├─ ssdp.js             [backend] SSDP 发现 DLNA MediaRenderer
@@ -69,11 +70,17 @@ timemane/
 ## 4. 运行方式
 
 ```bash
-node src/server.js                 # 默认 0.0.0.0:8787，DATA_DIR=./data
+node src/server.js                 # 默认 0.0.0.0:8787，DATA_DIR=./data；额外尝试监听 80（EXTRA_PORTS=0 关闭）
 PORT=8899 DATA_DIR=... node src/server.js   # 测试用
+MDNS=0 node src/server.js          # 关闭本地域名广播
+MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 ```
 
-启动后控制台打印：版本、本机地址 `http://127.0.0.1:8787`、局域网地址（供手机访问）、音箱数量、当前模式（模拟/真实）。
+启动后控制台打印：版本、本机地址 `http://127.0.0.1:8787`、局域网地址（供手机访问）、**好记地址**（`http://timemane.local`，mDNS 可用且 80 端口监听成功时省略端口；不可用时打印「未启用」）、音箱数量、当前模式（模拟/真实）。
+
+- mDNS 广播为纯进程内实现，不修改系统 hosts/DNS；服务停止即失效，`MDNS=0` 可关闭。
+- 端口 80 与 8787 是同一套接口的两个入口，主端口保持不变；80 被占用时静默跳过，仅记录在 `serverInfo.extraPorts`。
+- `runtime.server` 增加 `extraPorts: number[]`（实际监听成功的额外端口，如 `[80]`）与 `mdnsHost: string`（如 `"timemane.local"`，未启用为空串），前端据此展示「好记地址」。
 
 ## 5. 状态模型（`data/state.json`）
 

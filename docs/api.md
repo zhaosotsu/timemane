@@ -28,6 +28,7 @@
 **成功响应**：
 
 - 读接口：`{ "state": {...}, "runtime": {...} }`（`runtime` 是服务端实时计算，不落盘）。
+- `runtime.server` 字段：`version / node / platform / port / lanIp / lanIps / extraPorts / mdnsHost / startedAt / uptimeMs`。其中 `extraPorts` 是实际监听成功的额外端口（默认 `[80]`），`mdnsHost` 是本地域名（如 `"timemane.local"`，mDNS 未启用时为空串）。
 - 写接口：返回**最新快照** `{ "state": {...}, "runtime": {...} }`（创建类可能为 `201`，并附带 `bell`/`created`/`affected` 等字段）。
 - 登录：`{ "token", "pinEnabled" }`。
 - 健康检查：`{ ok, name, version, uptimeMs, time }`。

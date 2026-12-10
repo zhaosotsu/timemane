@@ -19,6 +19,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | 🔄 实时同步 | Windows 和 Android 通过 SSE 长连接实时联动，改一处全部端立即刷新，倒计时以服务器时间为准 |
 | 🔇 全局静音 / 模拟 | 静音：到点记录日志但不发声；模拟模式：完全不发包，只走流程，适合演示和排错 |
 | 🖥️ 本机声卡兜底 | 音箱不可达时，可回退到服务器电脑自己的声卡播放（`localFallback`） |
+| 🌐 好记地址 | 内置 mDNS 广播，同一 WiFi 下用 **<http://timemane.local>** 打开（Windows 与 Android 12+ 原生支持，免记 IP、免改 hosts/DNS；也可回到 IP 地址） |
 | 🗣️ 小爱语音播报（可选） | 不支持 DLNA 的小爱音箱，可通过小米云端在打铃时**朗读日程名**（需联网，默认关闭），见 [docs/xiaomi-tts.md](docs/xiaomi-tts.md) |
 | 🔐 PIN 保护 | 可选设置 4–8 位数字 PIN，防止学生误改作息表；开启后打开中控台就需要输入 PIN（查看与修改都受保护）；未设置时全部开放 |
 | 💾 备份恢复 | 设置页一键导出 / 导入 JSON，数据全部在本机 `data/` 目录，可整体拷贝迁移 |
@@ -100,13 +101,13 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 ### Windows（服务器 + 主中控台）
 
 - **启动**：双击 `start-windows.bat`（等价于命令行 `node src/server.js`）。
-- **访问**：<http://127.0.0.1:8787>。
+- **访问**：<http://127.0.0.1:8787>；同一 WiFi 的其他电脑/手机用 **<http://timemane.local>**（默认同时监听 80 端口，免写端口号）。
 - **保持运行**：电脑不能休眠 / 关机；建议设置开机自启，见 [docs/windows-deploy.md](docs/windows-deploy.md)。
 - **防火墙**：首次启动时允许 Node.js 通过防火墙；否则手机和小爱音箱都连不上，见 [docs/windows-deploy.md](docs/windows-deploy.md) 的防火墙章节。
 
 ### Android（随身中控台 / PWA）
 
-- 手机连**同一个 WiFi**，浏览器打开 `http://<电脑局域网IP>:8787`（以启动脚本打印的地址为准）。
+- 手机连**同一个 WiFi**，浏览器打开 `http://timemane.local`（Android 12+；打不开就用 `http://<电脑局域网IP>:8787`）。
 - 浏览器菜单 →「添加到主屏幕 / 安装应用」，即可像 App 一样从桌面打开。
 - 详细步骤（Chrome / Edge / 小米浏览器）、PWA 能力边界、Termux 运行服务器见 [docs/android.md](docs/android.md)。
 
@@ -135,6 +136,7 @@ timemane/
 │  ├─ api.js                  全部 HTTP 接口与打铃调度循环
 │  ├─ store.js                状态读写（原子写入）
 │  ├─ auth.js / sse.js / presence.js / net.js
+│  ├─ mdns.js                 内置 mDNS：把 timemane.local 指向本机（可选，默认开启）
 │  ├─ core/                   纯逻辑：状态模型、日程计算、铃声目录
 │  ├─ player/                 播放编排、SSDP 发现、DLNA、本机播放
 │  └─ xiaomi/                 可选：小爱云端语音播报（云接口签名、TTS 编排）
@@ -201,6 +203,7 @@ timemane/
 | 忘记 PIN 了 | [faq.md 第 8 节](docs/faq.md) |
 | 启动报「端口被占用」 | [faq.md 第 10 节](docs/faq.md) |
 | 换端口 / 改了端口后手机打不开 | [windows-deploy.md · 修改端口](docs/windows-deploy.md) |
+| 想用 timemane.local 这种好记地址 / 打不开 | [faq.md 第 13 节](docs/faq.md) |
 
 ---
 
@@ -208,6 +211,7 @@ timemane/
 
 - 运行时：Node.js ≥ 20（零第三方运行时依赖，不需要 `npm install`）。
 - 启动：`node src/server.js`（默认 `0.0.0.0:8787`，`DATA_DIR=./data`）。
+- 好记地址：启动时内置 mDNS 广播 `timemane.local`，并额外尝试监听 80 端口；`MDNS=0` 关闭广播，`MDNS_NAME=bell` 改名，`EXTRA_PORTS=0` 关闭 80 别名。
 - 测试：`npm test`（即 `node --test`，自动发现 `test/` 下的测试文件）。
 - 健康检查：`http://127.0.0.1:8787/api/health`。
 - 接口与数据模型以 [CONTRACT.md](CONTRACT.md) 为准；接口简表见 [docs/api.md](docs/api.md)。

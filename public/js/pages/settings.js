@@ -606,16 +606,25 @@ function serverCard(state, runtime, health, ctx) {
   const port = server.port || 8787;
   const lanUrl = lanIp ? `http://${lanIp}:${port}` : location.origin;
   const localUrl = `http://127.0.0.1:${port}`;
+  const mdnsHost = server.mdnsHost || '';
+  const extraPorts = Array.isArray(server.extraPorts) ? server.extraPorts : [];
+  const friendlyUrl = mdnsHost ? `http://${mdnsHost}${extraPorts.includes(80) ? '' : `:${port}`}` : '';
+  const friendlyHint = friendlyUrl
+    ? `好记地址（同一 WiFi 的电脑/手机直接输入）${extraPorts.includes(80) ? `，也可用 http://${mdnsHost}:${port}` : ''}`
+    : '';
   const clients = runtimeClientsSafe(runtime);
   const platform = detectPlatform();
   const clientId = getClientId();
 
-  const lanInput = h('input', { class: 'input', type: 'text', readonly: '', value: lanUrl, 'aria-label': '局域网访问地址' });
-  const copyBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('copy', 15), '复制');
-  copyBtn.addEventListener('click', async () => {
-    const ok = await copyText(lanUrl);
-    toast(ok ? '局域网地址已复制' : '复制失败，请手动选择地址', { type: ok ? 'success' : 'warn' });
-  });
+  const copyRow = (url, label, iconName) => {
+    const input = h('input', { class: 'input', type: 'text', readonly: '', value: url, 'aria-label': label });
+    const copyBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('copy', 15), '复制');
+    copyBtn.addEventListener('click', async () => {
+      const ok = await copyText(url);
+      toast(ok ? `${label}已复制` : '复制失败，请手动选择地址', { type: ok ? 'success' : 'warn' });
+    });
+    return h('div', { class: 'lan-url' }, icon(iconName, 18), input, copyBtn);
+  };
 
   const refreshBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('refresh', 15), '刷新');
   refreshBtn.addEventListener('click', async () => {
@@ -640,13 +649,14 @@ function serverCard(state, runtime, health, ctx) {
 
   return card({
     title: '服务器信息',
-    desc: '手机访问请在浏览器输入下方局域网地址',
+    desc: '手机访问请在浏览器输入下方地址（需与电脑连接同一 WiFi）',
     iconName: 'server',
     actions: [refreshBtn],
     children: [
       h('div', { class: 'lan-box' },
-        h('div', { class: 'lan-url' }, icon('wifi', 18), lanInput, copyBtn),
-        h('p', { class: 'muted small', text: `本机访问：${localUrl} · 手机需与电脑连接同一 WiFi` }),
+        copyRow(lanUrl, '局域网地址', 'wifi'),
+        friendlyUrl ? copyRow(friendlyUrl, '好记地址', 'link') : null,
+        h('p', { class: 'muted small', text: friendlyHint ? `${friendlyHint} · 本机访问：${localUrl}` : `本机访问：${localUrl} · 手机需与电脑连接同一 WiFi` }),
       ),
       h('div', { class: 'info-grid' },
         infoRow('server', '项目版本', `v${server.version || health?.version || '1.0.0'}`),
@@ -654,6 +664,7 @@ function serverCard(state, runtime, health, ctx) {
         infoRow('settings', '运行时长', server.uptimeMs ? fmtDuration(server.uptimeMs) : health?.uptimeMs ? fmtDuration(health.uptimeMs) : '—'),
         infoRow('desktop', '服务器系统', `${server.platform || '—'} · Node ${server.node || '—'}`),
         infoRow('wifi', '局域网 IP', lanIp || '未检测到'),
+        infoRow('link', '本地域名', mdnsHost || '未启用（可直接用 IP 访问）'),
         infoRow('sync', '实时同步', store.sseStatus === 'online' ? '已连接（SSE）' : store.sseStatus === 'connecting' ? '同步中…' : '离线'),
         infoRow('phone', '本机客户端', `${detectClientName()} · ${clientId.slice(0, 12)}`),
       ),
@@ -690,6 +701,7 @@ function aboutCard(health) {
       ),
       h('ul', { class: 'about-list' },
         h('li', { text: '数据保存在服务器 data/state.json，浏览器不存储业务数据。' }),
+        h('li', { text: '同一 WiFi 下可用好记地址 http://timemane.local 打开（Windows 与 Android 12+ 原生支持）。' }),
         h('li', { text: '手机可在浏览器菜单中「添加到主屏幕」，像 App 一样使用。' }),
         h('li', { text: '定时打铃需要服务器保持运行，建议设置开机自启。' }),
         h('li', { text: '所有铃声与界面资源均本地化，断网也能打开中控台界面。' }),

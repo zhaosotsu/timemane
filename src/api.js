@@ -115,6 +115,8 @@ export function buildRuntime(state, ctx = {}) {
       port: Number(serverInfo.port) || 0,
       lanIp: serverInfo.lanIp || '',
       lanIps: Array.isArray(serverInfo.lanIps) ? [...serverInfo.lanIps] : [],
+      extraPorts: Array.isArray(serverInfo.extraPorts) ? [...serverInfo.extraPorts] : [],
+      mdnsHost: serverInfo.mdnsHost || '',
       startedAt: serverInfo.startedAt || new Date(startedAtMs).toISOString(),
       uptimeMs: Math.max(0, Date.now() - startedAtMs),
     },

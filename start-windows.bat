@@ -16,6 +16,8 @@ rem  用法：双击本文件即可。
 rem  临时改端口：先在本目录打开 cmd，执行 set PORT=8899 后再运行 node src/server.js
 rem  永久改端口：取消下面 rem set "PORT=8899" 这一行的注释（删掉 rem ），
 rem              把 8899 改成想要的端口，保存后再双击。
+rem  本地域名：服务器自动广播 http://timemane.local（同一 WiFi 的电脑/手机可直接访问），
+rem            并额外监听 80 端口；设 EXTRA_PORTS=0 关闭 80，设 MDNS=0 关闭本地域名。
 rem ============================================================
 
 rem set "PORT=8899"
@@ -33,10 +35,11 @@ echo [1/3] Node.js 检查通过：%NODE_VER%（需要 20 或更高版本）
 echo.
 
 echo [2/3] 访问地址（请把下面的地址告诉使用手机的老师）：
-node -e "const os=require('os');const p=process.env.PORT||'8787';const ips=[];for(const l of Object.values(os.networkInterfaces()))for(const i of l||[]){if(i.family==='IPv4'&&!i.internal&&i.address.indexOf('169.254.')!==0)ips.push(i.address)}console.log('  本机访问:  http://127.0.0.1:'+p);if(!ips.length){console.log('  手机访问:  未获取到局域网 IP，请先运行 ipconfig 查看本机 IP')}else{for(const ip of ips){console.log('  手机访问:  http://'+ip+':'+p)}}console.log('  端口:      '+p+'（如需修改，见本文件开头的 rem 说明）')"
+node -e "const os=require('os');const p=process.env.PORT||'8787';const ips=[];for(const l of Object.values(os.networkInterfaces()))for(const i of l||[]){if(i.family==='IPv4'&&!i.internal&&i.address.indexOf('169.254.')!==0)ips.push(i.address)}console.log('  本机访问:  http://127.0.0.1:'+p);if(!ips.length){console.log('  手机访问:  未获取到局域网 IP，请先运行 ipconfig 查看本机 IP')}else{for(const ip of ips){console.log('  手机访问:  http://'+ip+':'+p)}}console.log('  好记地址:  http://timemane.local        （同一 WiFi 的电脑/手机直接输入；打不开就用上面的 IP）');console.log('  端口:      '+p+'（如需修改，见本文件开头的 rem 说明）')"
 echo.
 echo   提示：
 echo    - 手机必须和本机在同一个 WiFi，且用“手机访问”里的局域网 IP。
+echo    - 好记地址 timemane.local 免记 IP，手机需 Android 12 及以上；浏览器当成搜索词时在末尾加 /
 echo    - 小爱音箱需先在「小爱音箱 App - 我的 - DLNA 音乐播放」打开开关。
 echo    - 本窗口就是服务器，关闭窗口 = 停止打铃，请保持运行。
 echo.

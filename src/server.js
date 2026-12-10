@@ -18,6 +18,7 @@ import { createPresence } from './presence.js';
 import { createPlayer } from './player/index.js';
 import { getLanIps, getPrimaryLanIp } from './net.js';
 import { createApi } from './api.js';
+import { createMdnsResponder, MDNS_NAME_DEFAULT } from './mdns.js';
 
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 
@@ -197,7 +198,14 @@ function serveFile(req, res, filePath, { cacheControl = 'public, max-age=300', c
  * @param {{port?:number, host?:string, dataDir?:string, autoDiscover?:boolean}} [options]
  * @returns {Promise<object>}
  */
-export async function createServer({ port = 0, host = '0.0.0.0', dataDir = null, autoDiscover = null, tickMs = 1000 } = {}) {
+export async function createServer({
+  port = 0,
+  host = '0.0.0.0',
+  dataDir = null,
+  autoDiscover = null,
+  tickMs = 1000,
+  extraPorts = [],
+} = {}) {
   const resolvedDataDir = dataDir ? path.resolve(dataDir) : path.join(ROOT_DIR, 'data');
   const catalog = loadBellCatalog();
 
@@ -341,7 +349,7 @@ export async function createServer({ port = 0, host = '0.0.0.0', dataDir = null,
     handleStatic(req, res, url);
   }
 
-  const server = http.createServer((req, res) => {
+  function requestListener(req, res) {
     Promise.resolve(handleRequest(req, res)).catch((error) => {
       console.error('[TimeMane] 请求处理异常', error);
       if (!res.headersSent) sendText(res, 500, '服务器内部错误');
@@ -353,32 +361,85 @@ export async function createServer({ port = 0, host = '0.0.0.0', dataDir = null,
         }
       }
     });
-  });
+  }
 
-  server.on('clientError', (error, socket) => {
-    try {
-      if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
-    } catch {
-      /* 忽略 */
-    }
-  });
-
-  await new Promise((resolve, reject) => {
-    const onError = (error) => {
-      server.removeListener('error', onError);
-      reject(error);
-    };
-    server.once('error', onError);
-    server.listen(Number(port) || 0, host, () => {
-      server.removeListener('error', onError);
-      resolve();
+  function attachClientError(target) {
+    target.on('clientError', (error, socket) => {
+      try {
+        if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+      } catch {
+        /* 忽略 */
+      }
     });
-  });
+  }
+
+  function createHttpServerInstance() {
+    const instance = http.createServer(requestListener);
+    attachClientError(instance);
+    return instance;
+  }
+
+  function listenOn(target, listenPort) {
+    return new Promise((resolve, reject) => {
+      const onError = (error) => {
+        target.removeListener('error', onError);
+        reject(error);
+      };
+      target.once('error', onError);
+      target.listen(listenPort, host, () => {
+        target.removeListener('error', onError);
+        resolve();
+      });
+    });
+  }
+
+  function closeHttpServer(target) {
+    return new Promise((resolve) => {
+      try {
+        target.close(() => resolve());
+      } catch {
+        resolve();
+      }
+      try {
+        target.closeAllConnections?.();
+      } catch {
+        /* 忽略 */
+      }
+      const timer = setTimeout(resolve, 1500);
+      if (typeof timer.unref === 'function') timer.unref();
+    });
+  }
+
+  const server = createHttpServerInstance();
+  await listenOn(server, Number(port) || 0);
 
   const address = server.address();
   serverInfo.port = address && typeof address === 'object' ? address.port : Number(port) || 0;
   serverInfo.lanIps = getLanIps();
   serverInfo.lanIp = getPrimaryLanIp();
+
+  // 额外端口（例如 80）：同一套接口的别名监听，方便用 http://timemane.local 这种短地址访问。
+  // 失败（被占用/无权限）只记录，不影响主端口。
+  const extraServers = [];
+  const servedExtraPorts = [];
+  for (const rawExtraPort of Array.isArray(extraPorts) ? extraPorts : []) {
+    const extraPort = Number(rawExtraPort);
+    if (!Number.isInteger(extraPort) || extraPort <= 0 || extraPort > 65535) continue;
+    if (extraPort === serverInfo.port) continue;
+    const extraServer = createHttpServerInstance();
+    try {
+      await listenOn(extraServer, extraPort);
+      extraServers.push(extraServer);
+      servedExtraPorts.push(extraPort);
+    } catch {
+      try {
+        extraServer.close();
+      } catch {
+        /* 忽略 */
+      }
+    }
+  }
+  serverInfo.extraPorts = servedExtraPorts;
 
   api.startScheduler({ tickMs });
 
@@ -471,24 +532,13 @@ export async function createServer({ port = 0, host = '0.0.0.0', dataDir = null,
       } catch (error) {
         console.error('[TimeMane] 退出时保存状态失败：', error?.message || error);
       }
-      await new Promise((resolve) => {
+      await Promise.all([server, ...extraServers].map((target) => closeHttpServer(target)));
+      for (const extraServer of extraServers) {
         try {
-          server.close(() => resolve());
-        } catch {
-          resolve();
-        }
-        try {
-          server.closeAllConnections?.();
+          extraServer.closeAllConnections?.();
         } catch {
           /* 忽略 */
         }
-        const timer = setTimeout(resolve, 1500);
-        if (typeof timer.unref === 'function') timer.unref();
-      });
-      try {
-        server.closeAllConnections?.();
-      } catch {
-        /* 忽略 */
       }
     })();
     return closePromise;
@@ -504,6 +554,7 @@ export async function createServer({ port = 0, host = '0.0.0.0', dataDir = null,
     auth,
     serverInfo,
     port: serverInfo.port,
+    extraPorts: servedExtraPorts,
     dataDir: resolvedDataDir,
     close,
   };
@@ -513,12 +564,15 @@ export async function createServer({ port = 0, host = '0.0.0.0', dataDir = null,
 /* 启动横幅 / 主模块                                                   */
 /* ------------------------------------------------------------------ */
 
-function printBanner(instance) {
+function printBanner(instance, { mdns = null } = {}) {
   const { store, serverInfo } = instance;
   const state = store.state;
   const speakers = (state.speakers || []).filter((speaker) => speaker.enabled !== false);
   const localCount = speakers.filter((speaker) => speaker.protocol === 'local').length;
   const dlnaCount = speakers.filter((speaker) => speaker.protocol !== 'local').length;
+  const extraPorts = Array.isArray(serverInfo.extraPorts) ? serverInfo.extraPorts : [];
+  const friendlyHost = mdns?.host || serverInfo.mdnsHost || '';
+  const friendlyUrl = friendlyHost ? `http://${friendlyHost}${extraPorts.includes(80) ? '' : `:${serverInfo.port}`}` : '';
   const mode = state.settings.dryRun
     ? '模拟模式（只记日志，不真正发声）'
     : state.settings.muteAll
@@ -534,10 +588,17 @@ function printBanner(instance) {
   ];
   const extraIps = (serverInfo.lanIps || []).filter((ip) => ip !== serverInfo.lanIp);
   if (extraIps.length) lines.push(`  其他网卡：   ${extraIps.map((ip) => `http://${ip}:${serverInfo.port}`).join('  ')}`);
+  if (friendlyHost) {
+    lines.push(`  好记地址：   ${friendlyUrl}   ← 同一 WiFi 的电脑/手机`);
+    if (extraPorts.includes(80)) lines.push(`               http://${friendlyHost}:${serverInfo.port}`);
+  } else {
+    lines.push('  好记地址：   未启用（mDNS 不可用，可继续用上面的 IP 地址）');
+  }
   lines.push(
     `  音箱数量：   ${speakers.length} 台可用（DLNA ${dlnaCount} 台，本机声卡 ${localCount} 台）`,
     `  当前模式：   ${mode}`,
     `  数据目录：   ${instance.dataDir}`,
+    '  提示：       手机浏览器若把 timemane.local 当成搜索词，请在地址末尾加 /',
     '  按 Ctrl+C 停止服务',
     '========================================',
     '',
@@ -545,13 +606,31 @@ function printBanner(instance) {
   console.log(lines.join('\n'));
 }
 
+/**
+ * 解析 EXTRA_PORTS：默认尝试 80（让 http://timemane.local 不用写端口）；
+ * 设为 0 / off 可关闭；也可写多个端口，如 "8080,8081"。
+ * @param {string|undefined} raw
+ * @param {number} primaryPort
+ * @returns {number[]}
+ */
+export function parseExtraPorts(raw, primaryPort) {
+  const text = raw === undefined || raw === null ? '80' : String(raw).trim();
+  if (!text || text === '0' || text.toLowerCase() === 'off') return [];
+  const list = text
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((item) => Number(item));
+  return list.filter((item) => Number.isInteger(item) && item > 0 && item <= 65535 && item !== Number(primaryPort));
+}
+
 async function main() {
   const port = Number(process.env.PORT) || 8787;
   const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : undefined;
+  const extraPorts = parseExtraPorts(process.env.EXTRA_PORTS, port);
 
   let instance;
   try {
-    instance = await createServer({ port, host: '0.0.0.0', dataDir });
+    instance = await createServer({ port, host: '0.0.0.0', dataDir, extraPorts });
   } catch (error) {
     if (error && error.code === 'EADDRINUSE') {
       console.error(`\n[TimeMane] 端口 ${port} 已被占用！`);
@@ -569,13 +648,37 @@ async function main() {
     return;
   }
 
-  printBanner(instance);
+  // 本地域名广播：让同一局域网的电脑/手机用 http://timemane.local 访问（零配置，无需改 hosts/DNS）
+  let mdns = null;
+  const mdnsDisabled = String(process.env.MDNS || '').toLowerCase();
+  if (mdnsDisabled === '0' || mdnsDisabled === 'off' || mdnsDisabled === 'false') {
+    console.log('[TimeMane] 已按 MDNS=0 关闭本地域名广播。');
+  } else {
+    mdns = createMdnsResponder({
+      name: process.env.MDNS_NAME || MDNS_NAME_DEFAULT,
+      logger: (message) => console.log(`[TimeMane] 本地域名：${message}`),
+    });
+    const started = await mdns.start();
+    if (started) {
+      instance.serverInfo.mdnsHost = mdns.host;
+      instance.serverInfo.mdnsIp = mdns.ip;
+    } else {
+      mdns = null;
+    }
+  }
+
+  printBanner(instance, { mdns });
 
   let shuttingDown = false;
   async function shutdown(signal) {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`\n[TimeMane] 收到 ${signal}，正在停止调度、关闭连接并保存状态…`);
+    try {
+      mdns?.close();
+    } catch {
+      /* 忽略 */
+    }
     try {
       await instance.close();
     } catch (error) {
