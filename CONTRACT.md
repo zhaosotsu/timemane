@@ -210,7 +210,8 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 - 主循环每 **1000ms** tick 一次（服务器启动立即先跑一次）。
 - 到点判定：`HH:MM` 与当前分钟相同，且该条目当天未触发（`runtime.fired[date]` 记录 key `schedule:<id>` / `override:<date>:<i>`）；允许 90 秒宽限（服务器卡顿/重启后补播，日志标「补播」）。
 - 触发时：若 `settings.muteAll` → 记 `skip` 日志、标记已触发、不发声；否则调用 player。
-- 可选语音播报：`settings.xiaomiTts.enabled` 且 `data/xiaomi-tts.json` 已配置时，每条触发另发一次云端 TTS（文本=前缀+日程名+后缀）；无可用 DLNA 音箱时只发 TTS，不产生「无音箱」失败日志；`dryRun` 下只记 skip 日志。该通道依赖公网，默认关闭。
+- 音频链路与语音播报是两条独立通道：每次触发都先尝试音频（有已启用音箱走 DLNA；没有音箱但 `settings.localFallback` 为真时走服务器声卡；两者都没有时才记「无音箱」失败日志），然后按需执行语音播报。**不能因为开了语音播报就跳过本机声卡兜底**（v1.8.1 修复）。
+- 可选语音播报：`settings.xiaomiTts.enabled` 且 `data/xiaomi-tts.json` 已配置时，每条触发另发一次云端 TTS（文本=前缀+日程名+后缀）；`dryRun` 下只记 skip 日志。播报前会按全局默认音量设置每台设备音量并取消静音；该通道依赖公网，默认关闭。
 - 同一次 tick 可能有多条同时到点，**全部执行**（并发）。
 - 每个条目触发后立即写入 `attempted` 集合，避免同一分钟重复。
 - 客户端倒计时基于 `runtime.next`（服务器算好）与 `runtime.nowMs` 偏移，不在前端算日历。
@@ -245,7 +246,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | PATCH | `/api/settings` | 部分 settings（不允许写 pinHash） | `{ state, runtime }` |
 | POST | `/api/settings/pin` | `{ pin, currentPin? }`，pin 为空字符串=取消 PIN；设置时 pin 必须 4-8 位数字 | `{ state, runtime }` |
 | GET | `/api/xiaomi/status` | 小爱云端语音播报状态：`{ configured, attached, devices:[{did,name,model,online}], importedAt, lastAt, lastError, settings }` | 同左 |
-| POST | `/api/xiaomi/test` | `{ text? }` 发送一次测试语音播报（需已导入 `data/xiaomi-tts.json`） | `{ ok, text, results:[{did,name,ok,detail,tookMs}], detail }` |
+| POST | `/api/xiaomi/test` | `{ text?, dids? }` 发送一次测试语音播报；`dids` 可只发指定音箱（逐台试播排查） | `{ ok, text, results:[{did,name,ok,detail,tookMs}], detail }` |
 | GET | `/api/talk/status` | 实时喊话状态：`{ talker:{name,clientId,speaking,since}\|null, listeners, stats:{framesIn,bytesIn,framesOut,talkTotalMs}, httpsPort, httpsReady, lanIp, mdnsHost }` | 同左 |
 | WS | `/ws/talk?role=talk\|play&name=&clientId=&token=` | 实时喊话通道（JSON 控制消息 + Int16 PCM 二进制帧）。握手同样校验 PIN token；同一时间只允许一个 `talk`，`play` 可多个 | 见 §7.5 |
 | POST | `/api/schedules` | 新增：`{ name, time, days, bellId, type?, enabled?, targets?, volume?, remark? }` | `201 { state, runtime }` |

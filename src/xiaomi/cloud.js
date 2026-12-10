@@ -315,8 +315,10 @@ export async function fetchMiotSpec(specType, timeoutMs = 8000) {
 }
 
 /**
- * 从 MIoT 规格中解析「播放文本」动作与音量属性
- * @returns {{siid:number, aiid:number, piid:number, volume:{siid:number, piid:number}|null}|null}
+ * 从 MIoT 规格中解析「播放文本」动作与音量/静音属性
+ * @returns {{siid:number, aiid:number, piid:number,
+ *            volume:{siid:number, piid:number}|null,
+ *            mute:{siid:number, piid:number}|null}|null}
  */
 export function resolveTtsActions(spec) {
   const services = Array.isArray(spec?.services) ? spec.services : [];
@@ -330,10 +332,19 @@ export function resolveTtsActions(spec) {
   const textProp = properties.find((prop) => /:property:text-content:/.test(String(prop.type || '')));
   const piid = inputPiid || (textProp ? Number(textProp.iid) : 1);
   let volume = null;
+  let mute = null;
   const volumeService = services.find((svc) => /:service:speaker:/.test(String(svc.type || '')));
   const volumeProp = (volumeService?.properties || []).find((prop) => /:property:volume:/.test(String(prop.type || '')));
   if (volumeService && volumeProp) volume = { siid: Number(volumeService.iid), piid: Number(volumeProp.iid) };
-  return { siid: Number(speakerService.iid), aiid: Number(playText.iid), piid: Number(piid), volume };
+  const muteProp = (volumeService?.properties || []).find((prop) => /:property:mute:/.test(String(prop.type || '')));
+  if (volumeService && muteProp) mute = { siid: Number(volumeService.iid), piid: Number(muteProp.iid) };
+  return {
+    siid: Number(speakerService.iid),
+    aiid: Number(playText.iid),
+    piid: Number(piid),
+    volume,
+    mute,
+  };
 }
 
 /** 发送 MIoT 动作（如 play-text） */
@@ -351,11 +362,32 @@ export async function runMiotAction(client, { did, siid, aiid, inputs }) {
   return res.result || {};
 }
 
-/** 设置 MIoT 属性（如音量） */
+/**
+ * 读取 MIoT 属性（如音量/静音）
+ * 注意：小米云的 /miotspec/prop/get 与 /miotspec/prop/set 的 params 都必须是「数组」，
+ * 传单个对象会被云端判为 data type not valid。
+ */
+export async function getMiotProperty(client, { did, siid, piid }) {
+  const res = await client.request('/miotspec/prop/get', {
+    params: [{ did: String(did), siid: Number(siid), piid: Number(piid) }],
+  });
+  if (res.code !== 0) throw new Error(`属性读取失败：${res.message || res.code}`);
+  const item = Array.isArray(res.result) ? res.result[0] : null;
+  if (item && typeof item.code === 'number' && item.code !== 0) {
+    throw new Error(`属性读取失败（设备 code=${item.code}）`);
+  }
+  return item ? item.value : null;
+}
+
+/** 设置 MIoT 属性（如音量/静音） */
 export async function setMiotProperty(client, { did, siid, piid, value }) {
   const res = await client.request('/miotspec/prop/set', {
-    params: { did: String(did), siid: Number(siid), piid: Number(piid), value },
+    params: [{ did: String(did), siid: Number(siid), piid: Number(piid), value }],
   });
   if (res.code !== 0) throw new Error(`属性设置失败：${res.message || res.code}`);
+  const item = Array.isArray(res.result) ? res.result[0] : null;
+  if (item && typeof item.code === 'number' && item.code !== 0) {
+    throw new Error(`属性设置失败（设备 code=${item.code}）`);
+  }
   return res.result || {};
 }

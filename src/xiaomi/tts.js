@@ -45,6 +45,10 @@ export function normalizeConfig(raw) {
     const volume = item.volume && Number.isFinite(Number(item.volume.siid)) && Number.isFinite(Number(item.volume.piid))
       ? { siid: Number(item.volume.siid), piid: Number(item.volume.piid) }
       : null;
+    // 静音属性：新配置里带 mute；旧配置文件只有 volume 时，按 MIoT 音箱服务的固定结构回退到 (volume.siid, 2)
+    const mute = item.mute && Number.isFinite(Number(item.mute.siid)) && Number.isFinite(Number(item.mute.piid))
+      ? { siid: Number(item.mute.siid), piid: Number(item.mute.piid) }
+      : (volume ? { siid: volume.siid, piid: 2 } : null);
     devices.push({
       did,
       name: asString(item.name, 60) || did,
@@ -55,6 +59,7 @@ export function normalizeConfig(raw) {
       aiid,
       piid,
       volume,
+      mute,
     });
   }
   const token = raw.token && typeof raw.token === 'object' ? raw.token : {};
@@ -186,11 +191,24 @@ export function createXiaomiTts({ dataDir, logger = console } = {}) {
               value: volumeValue,
             });
           } catch (error) {
-            // 部分型号（如 OH2/LX04）的音量属性不可写（云端报 data type not valid）。
-            // 设音量失败不应阻断播报，继续朗读即可；之后不再重试，减少延迟。
+            // 个别型号的音量属性确实不可写；设音量失败不应阻断播报，继续朗读即可，之后不再重试，减少延迟。
             volumeUnwritable.add(device.did);
-            notes.push(`设音量失败（该型号不可写，已改用音箱当前音量）`);
+            notes.push('设音量失败（已改用音箱当前音量）');
             logger.warn?.(`[TimeMane] 设置「${device.name}」音量失败（已忽略，继续播报）：`, error?.message || error);
+          }
+        }
+        // 播报前取消静音：否则音量再大也听不到（很多「只有一台会响」就是另一台被静音了）
+        if (device.mute) {
+          try {
+            await setMiotProperty(client, {
+              did: device.did,
+              siid: device.mute.siid,
+              piid: device.mute.piid,
+              value: false,
+            });
+          } catch (error) {
+            notes.push('取消静音失败');
+            logger.warn?.(`[TimeMane] 取消「${device.name}」静音失败（已忽略，继续播报）：`, error?.message || error);
           }
         }
         await runMiotAction(client, {

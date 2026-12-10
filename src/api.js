@@ -375,8 +375,13 @@ export function createScheduler({ store, player, xiaomiTts = null, onChange = nu
       for (const { item, bell } of playable) {
         if (stopped) break;
         const late = Boolean(item.late);
-        // 有可用音箱时走原有音频链路；没有音箱但开了语音播报时，不再制造「无音箱」失败日志
-        const wantAudio = hasSpeakers || !ttsEnabled;
+        // 音频链路的开启条件：
+        // - 有可用音箱 → 走 DLNA
+        // - 没有音箱但开了「本机声卡兜底」→ 用服务器声卡播放（不能因为开了语音播报就跳过！）
+        // - 没音箱、没兜底、也没开语音播报 → 仍走音频链路，产生「没有可用的音箱」失败日志
+        // 只有「没音箱 + 没兜底 + 开了语音播报」时，才只播报、不制造无音箱失败日志
+        const localFallback = settings.localFallback === true;
+        const wantAudio = hasSpeakers || localFallback || !ttsEnabled;
         if (wantAudio) {
           try {
             if (!bell) {
@@ -861,7 +866,11 @@ export function createApi({
       throw badRequest('XIAOMI_NOT_CONFIGURED', '尚未导入小米账号：请先在服务器上运行 node tools/xiaomi-auth.js', 400);
     }
     const ttsSettings = store.state.settings.xiaomiTts || {};
-    const result = await xiaomiTts.announce(text, { dids: ttsSettings.dids });
+    // 可选：只对指定音箱试播（设置页「逐台试播」用，方便排查哪一台不响）
+    const picked = Array.isArray(body.dids)
+      ? body.dids.filter((id) => typeof id === 'string' && id).slice(0, 10)
+      : null;
+    const result = await xiaomiTts.announce(text, { dids: picked || ttsSettings.dids });
     logEntry({
       type: 'play',
       level: result.ok ? 'info' : 'warn',

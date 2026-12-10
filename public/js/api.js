@@ -225,9 +225,9 @@ export const api = {
 
   // 小爱云端语音播报
   xiaomiStatus: () => apiFetch('/api/xiaomi/status'),
-  xiaomiTest: (text = '') => apiFetch('/api/xiaomi/test', {
+  xiaomiTest: (text = '', dids = null) => apiFetch('/api/xiaomi/test', {
     method: 'POST',
-    body: { text },
+    body: Array.isArray(dids) && dids.length ? { text, dids } : { text },
     timeoutMs: 30000,
   }),
 

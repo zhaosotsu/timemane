@@ -351,6 +351,34 @@ function xiaomiTtsCard(settings, ctx) {
     devices.length ? null : h('p', { class: 'muted small', text: '配置文件里没有可用音箱，请重新运行 node tools/xiaomi-auth.js' }),
   );
 
+  // 逐台试播：排查「为什么只有一台小爱不响」时最快——每台单独发一句，看谁不吭声
+  const deviceTestList = devices.length ? h('div', { class: 'form-section' },
+    h('div', { class: 'form-section-title', text: '逐台试播（排查哪一台没声音）' }),
+    h('div', { class: 'skip-list' },
+      devices.map((device) => {
+        const testOneBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, '试播');
+        testOneBtn.addEventListener('click', async () => {
+          try {
+            setBusy(testOneBtn, true);
+            const res = await api.xiaomiTest(`测试：${device.name || '小爱音箱'}`, [device.did]);
+            const one = (res?.results || [])[0];
+            if (one?.ok) toast(`已发送到「${device.name || '小爱音箱'}」`, { type: 'success' });
+            else toast(`「${device.name || '小爱音箱'}」播报失败`, { type: 'error', detail: one?.detail || res?.detail || '请检查日志' });
+          } catch (error) {
+            toastError(error);
+          } finally {
+            setBusy(testOneBtn, false);
+          }
+        });
+        return h('div', { class: 'skip-item' },
+          h('span', { class: 'skip-name', text: device.name || device.did }),
+          badge(device.online ? '在线' : '离线', device.online ? 'ok' : 'warn'),
+          testOneBtn,
+        );
+      }),
+    ),
+  ) : null;
+
   const syncDisabled = () => {
     deviceList.querySelectorAll('input.checkbox[value]').forEach((input) => {
       input.disabled = useAll;
@@ -420,8 +448,9 @@ function xiaomiTtsCard(settings, ctx) {
     try {
       setBusy(testBtn, true);
       const res = await api.xiaomiTest('语音播报测试，收到请回答');
-      if (res?.ok) toast('已发送，音箱应该会说话', { type: 'success' });
-      else toast('播报失败', { type: 'error', detail: res?.detail || '请检查日志' });
+      const names = (res?.results || []).map((r) => `${r.name}${r.ok ? '✓' : '✗'}`).join('、');
+      if (res?.ok) toast(`已发送${names ? `（${names}）` : ''}，音箱应该会说话`, { type: 'success' });
+      else toast('播报失败', { type: 'error', detail: names || res?.detail || '请检查日志' });
     } catch (error) {
       toastError(error);
     } finally {
@@ -444,6 +473,7 @@ function xiaomiTtsCard(settings, ctx) {
       ),
       enableSwitch,
       deviceList,
+      deviceTestList,
       h('div', { class: 'form-grid' },
         formRow({ label: '播报前缀', control: prefixInput, hint: '可留空；例如「叮咚，」' }),
         formRow({ label: '播报后缀', control: suffixInput, hint: '可留空；例如「时间到了」' }),
@@ -451,7 +481,7 @@ function xiaomiTtsCard(settings, ctx) {
       h('div', { class: 'card-actions right' }, saveBtn, testBtn),
       h('p', {
         class: 'muted small',
-        text: '说明：语音播报不是铃声；依赖公网与小米账号，断网时不会响。账号令牌保存在 data/xiaomi-tts.json，请勿外传。',
+        text: '说明：语音播报不是铃声；依赖公网与小米账号，断网时不会响。播报前会自动把音量调到「全局默认音量」并取消音箱静音，所以被静音/音量太低的音箱也能出声。账号令牌保存在 data/xiaomi-tts.json，请勿外传。',
       }),
     ],
   });

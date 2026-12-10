@@ -138,6 +138,7 @@ async function main() {
       aiid: actions?.aiid,
       piid: actions?.piid,
       volume: actions?.volume || null,
+      mute: actions?.mute || null,
       playable: Boolean(actions),
     });
   }
@@ -174,6 +175,7 @@ async function main() {
       aiid: item.aiid,
       piid: item.piid,
       volume: item.volume,
+      mute: item.mute,
     })),
   });
   if (!config) fail('生成配置失败，请检查设备信息。');

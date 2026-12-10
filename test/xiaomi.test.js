@@ -10,8 +10,10 @@ import {
   encSignature,
   encryptParams,
   encryptRc4,
+  getMiotProperty,
   isXiaoAiSpeaker,
   resolveTtsActions,
+  setMiotProperty,
   signedNonce,
 } from '../src/xiaomi/cloud.js';
 import {
@@ -69,7 +71,10 @@ test('resolveTtsActions 从 MIoT 规格解析 play-text 与音量', () => {
       {
         iid: 2,
         type: 'urn:miot-spec-v2:service:speaker:0000781C:xiaomi-oh2:1',
-        properties: [{ iid: 1, type: 'urn:miot-spec-v2:property:volume:00000013:xiaomi-oh2:1' }],
+        properties: [
+          { iid: 1, type: 'urn:miot-spec-v2:property:volume:00000013:xiaomi-oh2:1' },
+          { iid: 2, type: 'urn:miot-spec-v2:property:mute:00000040:xiaomi-oh2:1' },
+        ],
       },
       {
         iid: 5,
@@ -86,6 +91,7 @@ test('resolveTtsActions 从 MIoT 规格解析 play-text 与音量', () => {
     aiid: 3,
     piid: 1,
     volume: { siid: 2, piid: 1 },
+    mute: { siid: 2, piid: 2 },
   });
   assert.equal(resolveTtsActions({ services: [] }), null);
 });
@@ -131,13 +137,14 @@ test('normalizeConfig 校验账号与设备', () => {
   assert.equal(config.devices.length, 1);
   assert.equal(config.devices[0].did, 'did-1');
   assert.deepEqual(config.devices[0].volume, { siid: 2, piid: 1 });
+  assert.deepEqual(config.devices[0].mute, { siid: 2, piid: 2 });
 });
 
 /* ------------------------------------------------------------------ */
 /* 调度器：语音播报通道                                                */
 /* ------------------------------------------------------------------ */
 
-function makeSchedulerHarness({ tts = true, dryRun = false, muteAll = false, speakers = [] } = {}) {
+function makeSchedulerHarness({ tts = true, dryRun = false, muteAll = false, localFallback = false, speakers = [] } = {}) {
   const state = createState();
   const now = new Date();
   const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -157,6 +164,7 @@ function makeSchedulerHarness({ tts = true, dryRun = false, muteAll = false, spe
   state.settings.xiaomiTts = { enabled: tts, dids: [], prefix: '', suffix: '' };
   state.settings.dryRun = dryRun;
   state.settings.muteAll = muteAll;
+  state.settings.localFallback = localFallback;
   const store = {
     state,
     commit() {},
@@ -185,7 +193,7 @@ function makeSchedulerHarness({ tts = true, dryRun = false, muteAll = false, spe
   return { state, store, scheduler, played, announced };
 }
 
-test('调度器：无音箱且开启语音播报时只发 TTS，不产生无音箱失败日志', async () => {
+test('调度器：无音箱、没开本机兜底且开启语音播报时只发 TTS，不产生无音箱失败日志', async () => {
   const { scheduler, played, announced, state } = makeSchedulerHarness();
   const fired = await scheduler.tick(new Date());
   assert.equal(fired.length, 1);
@@ -197,6 +205,13 @@ test('调度器：无音箱且开启语音播报时只发 TTS，不产生无音�
   assert.equal(state.logs.some((item) => item.title.includes('播放失败')), false);
 });
 
+test('调度器：无音箱但开启本机声卡兜底时，到点同时播音频与语音播报', async () => {
+  const { scheduler, played, announced } = makeSchedulerHarness({ localFallback: true });
+  const fired = await scheduler.tick(new Date());
+  assert.equal(fired.length, 1);
+  assert.equal(played.length, 1);
+  assert.deepEqual(announced, ['第一节上课']);
+});
 test('调度器：有音箱时音频与语音播报都执行', async () => {
   const { scheduler, played, announced } = makeSchedulerHarness({
     speakers: [{ id: 'spk-local', name: '本机声卡', protocol: 'local', enabled: true }],
@@ -223,4 +238,30 @@ test('调度器：模拟模式只记 skip 日志，不发语音播报', async ()
   const log = state.logs.find((item) => item.title.includes('语音播报'));
   assert.ok(log);
   assert.equal(log.result, 'skip');
+});
+
+test('setMiotProperty/getMiotProperty 的 params 必须是数组（否则云端报 data type not valid）', async () => {
+  const calls = [];
+  const client = {
+    request: async (uri, data) => {
+      calls.push({ uri, data });
+      return { code: 0, result: [{ code: 0, value: 55 }] };
+    },
+  };
+  await setMiotProperty(client, { did: 'did-1', siid: 2, piid: 1, value: 60 });
+  await getMiotProperty(client, { did: 'did-1', siid: 2, piid: 2 });
+  assert.deepEqual(calls[0], {
+    uri: '/miotspec/prop/set',
+    data: { params: [{ did: 'did-1', siid: 2, piid: 1, value: 60 }] },
+  });
+  assert.deepEqual(calls[1], {
+    uri: '/miotspec/prop/get',
+    data: { params: [{ did: 'did-1', siid: 2, piid: 2 }] },
+  });
+  assert.equal(await getMiotProperty(client, { did: 'did-1', siid: 2, piid: 2 }), 55);
+});
+
+test('setMiotProperty 遇到设备级错误码时抛错', async () => {
+  const client = { request: async () => ({ code: 0, result: [{ code: -704220043 }] }) };
+  await assert.rejects(() => setMiotProperty(client, { did: 'd', siid: 2, piid: 1, value: 60 }), /属性设置失败/);
 });
