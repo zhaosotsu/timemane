@@ -311,7 +311,7 @@ function pinCard(settings, ctx) {
         ),
       ),
       h('div', { class: 'card-actions right' }, saveBtn, cancelPinBtn),
-      h('p', { class: 'muted small', text: '忘记 PIN？可在服务器上删除 data/secret.txt 后重启服务端，再重新设置（会同时重置所有登录状态）。' }),
+      h('p', { class: 'muted small', text: '忘记 PIN？先停止服务器，打开 data/state.json 把 settings.pinHash 改为空字符串，保存后重启服务端，再到「设置」重新设置（详见 docs/faq.md 第 8 节）。' }),
     ],
   });
 }

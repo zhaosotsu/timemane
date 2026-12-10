@@ -60,7 +60,7 @@ timemane/
 ├─ public/                   [frontend] 中控台 SPA（index.html/app.js/...）
 ├─ test/                     [按任务] node:test 单测与集成测试
 ├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js
-└─ docs/                     [docs] 细分文档（小爱 DLNA、Android、Windows 部署、FAQ）
+└─ docs/                     [docs] 细分文档（使用手册、小爱 DLNA、Android、Windows 部署、FAQ）
 ```
 
 **写入边界（硬性）**：每个 Agent 只写自己名下的文件；禁止修改别人文件、禁止 `git checkout`/`reset`。需要别人改时写进报告由 lead 协调。
@@ -368,6 +368,7 @@ player.discover({ timeoutMs })
 4. `docs/windows-deploy.md`：Node 安装、双击 `start-windows.bat`、Windows 防火墙放行 8787 与 SSDP（UDP 1900 出站）、开机自启（任务计划程序 / shell:startup 快捷方式）、局域网固定 IP 建议。
 5. `docs/faq.md`：无声音、找不到音箱、倒计时不动、日志解读、数据备份恢复、修改端口（`PORT` 环境变量）。
 6. `docs/api.md`：接口简表（可直接引用本契约 §7）。
+7. `docs/usage.md`：老师视角使用手册：10 分钟上线、首次配置（设置/PIN/音箱/作息表模板/调休日历）、演练验收、日常操作、按场景查操作、定期检查清单与常见坑。
 
 文档中链接真实可信（可引用小米官方帮助页等），命令与文件名必须和仓库一致。`.bat`/`.sh` 要能用（UTF-8、检测 node、提示地址）。
 

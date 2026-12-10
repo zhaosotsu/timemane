@@ -506,7 +506,7 @@ export function toClientState(state) {
 export const SCHEDULE_TEMPLATES = {
   primary: {
     label: '小学',
-    desc: '含早读、大课间与午休，共 19 个时间点',
+    desc: '含早读、大课间与午休，共 18 个时间点',
     rows: [
       { time: '07:50', name: '到校早读', type: 'pre' },
       { time: '08:10', name: '第一节上课', type: 'class' },
@@ -558,7 +558,7 @@ export const SCHEDULE_TEMPLATES = {
   },
   high: {
     label: '高中',
-    desc: '含晚自习与熄灯，共 20 个时间点',
+    desc: '含三节晚自习与熄灯，共 29 个时间点',
     rows: [
       { time: '06:30', name: '起床', type: 'notice' },
       { time: '07:00', name: '早读', type: 'pre' },

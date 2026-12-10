@@ -498,9 +498,9 @@ function setDays(dayPicker, days) {
 
 function openTemplateDialog(ctx) {
   const options = [
-    { value: 'primary', label: '小学模板', desc: '预备、四节课、课间操、午休、放学，共 9 条常规铃声' },
-    { value: 'middle', label: '初中模板', desc: '上午四节 + 下午四节 + 眼保健操，共 12 条' },
-    { value: 'high', label: '高中模板', desc: '早晚自习 + 上下午各四节，共 14 条' },
+    { value: 'primary', label: '小学模板', desc: '早读、七节课、大课间、午休与放学，共 18 个时间点' },
+    { value: 'middle', label: '初中模板', desc: '早起、早读、课间操、午休与放学，共 22 个时间点' },
+    { value: 'high', label: '高中模板', desc: '早读、七节课、三节晚自习与熄灯，共 29 个时间点' },
   ];
   const selected = { value: 'primary' };
   const list = h('div', { class: 'template-list' }, options.map((option) => {
