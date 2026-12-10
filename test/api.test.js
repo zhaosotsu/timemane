@@ -207,6 +207,7 @@ test('小爱云端语音播报：状态 / 未配置校验 / 设置归一化', as
     dids: ['a'],
     prefix: '叮咚，',
     suffix: '到了',
+    channel: 'mina',
   });
 
   const testAnnounce = await call('POST', '/api/xiaomi/test', { body: { text: '测试' } });

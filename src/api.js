@@ -448,7 +448,7 @@ export function createScheduler({ store, player, xiaomiTts = null, onChange = nu
               const announceVolume = item.volume !== null && item.volume !== undefined
                 ? item.volume
                 : (Number.isFinite(Number(settings.defaultVolume)) ? Number(settings.defaultVolume) : 60);
-              const result = await xiaomiTts.announce(text, { dids: ttsSettings.dids, volume: announceVolume });
+              const result = await xiaomiTts.announce(text, { dids: ttsSettings.dids, volume: announceVolume, channel: ttsSettings.channel });
               const nameList = (result.results || []).map((r) => `${r.name}${r.ok ? '✓' : '✗'}`).join('、');
               addLog(store, {
                 type: 'play',
@@ -799,6 +799,7 @@ export function createApi({
           : Array.isArray(current.dids) ? [...current.dids] : [],
         prefix: typeof raw.prefix === 'string' ? raw.prefix.slice(0, 20) : current.prefix || '',
         suffix: typeof raw.suffix === 'string' ? raw.suffix.slice(0, 20) : current.suffix || '',
+        channel: raw.channel === 'miot' ? 'miot' : raw.channel === 'mina' ? 'mina' : (current.channel === 'miot' ? 'miot' : 'mina'),
       };
       if (next.enabled && !(xiaomiTts && xiaomiTts.reload() && xiaomiTts.status().configured)) {
         throw badRequest('XIAOMI_NOT_CONFIGURED', '尚未导入小米账号：请先在服务器上运行 node tools/xiaomi-auth.js', 400);

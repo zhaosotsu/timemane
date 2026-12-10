@@ -124,11 +124,14 @@ export function normalizeXiaomiTts(raw) {
   const dids = Array.isArray(src.dids)
     ? [...new Set(src.dids.map((id) => asString(id, '', 80)).filter(Boolean))]
     : [];
+  const channel = src.channel === 'miot' ? 'miot' : 'mina';
   return {
     enabled: asBool(src.enabled, false),
     dids,
     prefix: asString(src.prefix, '', 20),
     suffix: asString(src.suffix, '', 20),
+    // 播报通道：mina = 小米官方云 TTS（推荐）；miot = 兼容旧设备的 MIoT play-text 动作
+    channel,
   };
 }
 

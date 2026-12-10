@@ -104,16 +104,16 @@ test('buildAnnounceText 拼接前后缀并限制长度', () => {
 });
 
 test('normalizeXiaomiTts 清理非法值', () => {
-  assert.deepEqual(normalizeXiaomiTts(null), { enabled: false, dids: [], prefix: '', suffix: '' });
+  assert.deepEqual(normalizeXiaomiTts(null), { enabled: false, dids: [], prefix: '', suffix: '', channel: 'mina' });
   assert.deepEqual(
     normalizeXiaomiTts({ enabled: true, dids: ['a', 'a', 3, ''], prefix: ' 前沿 ', suffix: '后' }),
-    { enabled: true, dids: ['a'], prefix: '前沿', suffix: '后' },
+    { enabled: true, dids: ['a'], prefix: '前沿', suffix: '后', channel: 'mina' },
   );
 });
 
 test('normalizeState 保留并修复 xiaomiTts 设置', () => {
   const state = normalizeState({ settings: { xiaomiTts: { enabled: true, dids: ['x', 'x'], prefix: 'p' } } });
-  assert.deepEqual(state.settings.xiaomiTts, { enabled: true, dids: ['x'], prefix: 'p', suffix: '' });
+  assert.deepEqual(state.settings.xiaomiTts, { enabled: true, dids: ['x'], prefix: 'p', suffix: '', channel: 'mina' });
 });
 
 test('createState 默认 xiaomiTts 不与常量共享引用', () => {
