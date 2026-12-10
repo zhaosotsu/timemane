@@ -125,6 +125,7 @@
 | 方向 | 协议/端口 | 用途 |
 | --- | --- | --- |
 | 入站 | **TCP 8787** | 手机/平板打开中控台；**小爱音箱来拉音频流** |
+| 入站 | **TCP 8443** | 仅当使用「手机实时喊话」时需要（HTTPS/WSS，见下方说明） |
 | 入站/出站 | **UDP 1900** | SSDP 发现音箱（组播 `239.255.255.250:1900`） |
 
 ### 方法 A：首次启动时点「允许」（最简单）
@@ -150,6 +151,7 @@
 
 ```bat
 netsh advfirewall firewall add rule name="TimeMane 8787" dir=in action=allow protocol=TCP localport=8787
+netsh advfirewall firewall add rule name="TimeMane 8443 HTTPS" dir=in action=allow protocol=TCP localport=8443
 netsh advfirewall firewall add rule name="TimeMane SSDP 1900" dir=in action=allow protocol=UDP localport=1900
 netsh advfirewall firewall add rule name="TimeMane SSDP 1900 out" dir=out action=allow protocol=UDP remoteport=1900
 ```
@@ -158,6 +160,21 @@ netsh advfirewall firewall add rule name="TimeMane SSDP 1900 out" dir=out action
 > - 360、火绒、电脑管家等安全软件也有自己的防火墙/联网控制，第一次拦截时选择「允许」，或临时退出测试。
 > - 验证方法：手机能打开 `http://<电脑IP>:8787`，且音箱「测试播放」有声音，就说明防火墙通了。
 > - 如果学校网络被识别为「公用网络」，务必把该网络改成「专用网络」：设置 → 网络和 Internet → 属性 → 网络配置文件选「专用」。
+
+### 实时喊话：HTTPS 证书与 8443 端口（可选）
+
+手机浏览器只有在 **HTTPS 页面**里才允许网页使用麦克风。TimeMane 的做法是：原来的 8787（http）保持不变，另开一个 **8443（https）**端口专供手机喊话。
+
+1. 双击 **`tools\make-cert.bat`**，等出现「证书已生成」；证书写到 `data/certs/`（本机自签名，5 年有效，不联网）。
+2. 关掉服务器黑窗口，重新双击 `start-windows.bat`；窗口里会多一行「手机喊话：https://…:8443」。
+3. 防火墙放行 **TCP 8443**（首次启动点「允许」时会连 Node.js 一起放行；手动添加见下）。
+4. 手机打开 `https://<电脑IP>:8443/#/talk`，首次提示证书不受信任时点「高级 → 继续前往」。
+
+```bat
+netsh advfirewall firewall add rule name="TimeMane 8443 HTTPS" dir=in action=allow protocol=TCP localport=8443
+```
+
+> 不用手机喊话就不必生成证书，也不影响打铃和原来的 http 访问。详细用法与排错见 [phone-talk.md](phone-talk.md)。
 
 ---
 

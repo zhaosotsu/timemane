@@ -24,6 +24,7 @@ TimeMane 是部署在学校局域网内的「打铃中控台」：
 | 语言 | 所有界面文案、日志、文档使用简体中文（代码标识符用英文） |
 | 时间 | 服务器本地时区（Asia/Shanghai）为唯一权威时间；客户端用服务器时间偏移校准倒计时 |
 | 安全 | 仅局域网使用；PIN 保护写操作；静态文件与音频接口防目录穿越；日志不打印 PIN/密钥 |
+| 实时喊话 | WebSocket 同样零依赖（`src/ws.js` 自行实现 RFC6455 握手/帧/心跳，不允许引第三方库）；手机麦克风要求安全上下文，故可选启用 HTTPS（自签名证书放 `data/certs/`，默认端口 8443），HTTP 端口保持兼容 |
 | 数据 | 全部状态持久化到 `data/state.json`（原子写入：临时文件 + rename），上传音频存 `data/bells/uploads/` |
 
 ## 3. 目录结构与文件所有权
@@ -244,6 +245,8 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | POST | `/api/settings/pin` | `{ pin, currentPin? }`，pin 为空字符串=取消 PIN；设置时 pin 必须 4-8 位数字 | `{ state, runtime }` |
 | GET | `/api/xiaomi/status` | 小爱云端语音播报状态：`{ configured, attached, devices:[{did,name,model,online}], importedAt, lastAt, lastError, settings }` | 同左 |
 | POST | `/api/xiaomi/test` | `{ text? }` 发送一次测试语音播报（需已导入 `data/xiaomi-tts.json`） | `{ ok, text, results:[{did,name,ok,detail,tookMs}], detail }` |
+| GET | `/api/talk/status` | 实时喊话状态：`{ talker:{name,clientId,speaking,since}\|null, listeners, stats:{framesIn,bytesIn,framesOut,talkTotalMs}, httpsPort, httpsReady, lanIp, mdnsHost }` | 同左 |
+| WS | `/ws/talk?role=talk\|play&name=&clientId=&token=` | 实时喊话通道（JSON 控制消息 + Int16 PCM 二进制帧）。握手同样校验 PIN token；同一时间只允许一个 `talk`，`play` 可多个 | 见 §7.5 |
 | POST | `/api/schedules` | 新增：`{ name, time, days, bellId, type?, enabled?, targets?, volume?, remark? }` | `201 { state, runtime }` |
 | PATCH | `/api/schedules/:id` | 部分字段更新（同上字段） | `{ state, runtime }` |
 | DELETE | `/api/schedules/:id` | 删除 | `{ state, runtime }` |
@@ -274,7 +277,20 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 - 内置铃声：`GET /audio/builtin/<file>` → `assets/bells/<file>`，`Content-Type` 按扩展名，**必须支持 Range**（DLNA 会发 `Range: bytes=0-`），支持 HEAD。
 - 上传铃声：`GET /audio/upload/<file>` → `data/bells/uploads/<file>`，同样支持 Range。
 - 其他静态：`GET /` → `public/index.html`；`/app.js` 等 → `public/`；防 `..` 穿越；`index.html` 不缓存，带 hash/版本的文件可 `max-age=300`。
+- 播放端页面：`GET /player.html`（独立小窗口，使用同源静态资源）。
 - DLNA 播放 URL 必须使用服务器**局域网 IP**（`runtime.server.lanIp`），不能用 `127.0.0.1`。
+
+### 7.5 实时喊话 WebSocket 协议（`/ws/talk`）
+
+- 握手：标准 RFC6455；升级请求同样走 PIN 校验（`?token=` 或 `X-Token`），未授权返回 HTTP 401 并断开。
+- 角色：`role=talk`（手机说话端，同一时间仅一个；同 `clientId` 重连会替换旧连接，其他设备返回 `TALKER_BUSY`）与 `role=play`（播放端，可多个）。
+- 音频格式：单声道 **16kHz / Int16 小端 PCM**，每帧 30ms（480 采样 = 960 字节），以二进制 WebSocket 帧传输；服务端只转发不落盘。
+- JSON 消息（文本帧）：
+  - 服务端 → 客户端：`{type:"welcome", role, clientId, name, status}`、`{type:"presence", status:{talker,listeners,...}}`、`{type:"error", code, message}`、`{type:"pong", at}`
+  - 客户端 → 服务端：`{type:"start"}` / `{type:"stop"}`（talk 端开始/结束说话）、`{type:"ping"}`
+- 服务端心跳：每 25s 发 ping，60s 无 pong 断开；发送缓冲超过 2MB 时丢弃音频帧（保命控制消息）。
+- 状态接口 `/api/talk/status` 返回在线播放端数量与统计，前端 3s 轮询。
+- HTTPS：若 `data/certs/` 存在证书（`server.pfx` + `pfx-pass.txt`，或 `server.key` + `server.crt`），在 `HTTPS_PORT`（默认 8443）额外监听同一套 HTTP 与 WS 服务；这用于让手机浏览器获得安全上下文以调用 `getUserMedia`。
 
 ## 8. SSE 协议
 
@@ -366,7 +382,8 @@ player.discover({ timeoutMs })
 6. **日历 Calendar**：月历视图，标记调休/假日，点击日期添加覆盖（假日/调休上班/自定义：跳过某些日程 + 额外铃声），学期起止日期；今日生效说明。
 7. **日志 Logs**：按时间倒序列出（类型、结果色标、详情、来源），筛选（全部/打铃/错误），清空。
 8. **设置 Settings**：学校名、默认音量、静音、模拟模式、本机兜底、自动发现、优先 mp3、外观主题（浅色/深色/跟随系统）、PIN 设置/取消、备份导出（下载 JSON）、导入（选择 JSON）、关于（版本/服务器信息）；显示服务器时间与局域网地址，方便手机输入。
-9. **联动**：SSE 保持连接；断线显示「同步中…」并自动重连；收到 state 全量刷新渲染；操作后局部 loading 直至快照返回；本地时钟每秒刷新倒计时（用 `runtime.nowMs - Date.now()` 偏移）。
+9. **实时喊话 Talk**：手机当麦克风 → 服务器 WebSocket 转发 → 电脑播放端窗口用本机声卡实时播放。页面包含：电脑播放端卡片（打开独立小窗口 `/player.html`、播放端在线数、HTTPS 状态）、手机说话卡片（开始/停止说话、电平条、计时、已发送帧数、麦克风权限/HTTPS 提示）、使用步骤说明；非 HTTPS 页面显示「改用 https://IP:8443」的操作提示；同一时间仅一台手机说话。
+10. **联动**：SSE 保持连接；断线显示「同步中…」并自动重连；收到 state 全量刷新渲染；操作后局部 loading 直至快照返回；本地时钟每秒刷新倒计时（用 `runtime.nowMs - Date.now()` 偏移）。
 
 ### 10.3 前端约定
 
@@ -376,6 +393,7 @@ player.discover({ timeoutMs })
 - 页面状态管理简单可靠：单一 `state` 全局对象 + 渲染函数；避免复杂框架。
 - 外观主题：存储在 `localStorage["timemane-theme"]`（`light` / `dark` / `auto`，默认 `light`），仅对本设备生效；`index.html` 内联脚本需在样式表之前应用一次，避免首屏闪色；顶栏与「设置 → 外观」都能切换。
 - 快捷调节：顶栏音量面板常驻（点击展开，点外部 / Esc 关闭，重渲染后保持展开）；作息表行内快捷入口复用 `openPopover` 浮层；浮层 `z-index` 必须低于模态框；试听统一走 `auditionBell(bell, { volume })`，按「日程音量 → 全局音量」播放；音量 `null` 语义 = 跟随全局。
+- 实时喊话：采集用 `getUserMedia` + AudioWorklet（回退 ScriptProcessor），发送 16kHz/16bit 单声道 30ms PCM；播放端用 WebAudio 按 120ms 抖动缓冲排程播放（`src` 端 `public/js/talk-client.js`）；离开页面（hash 变化/pagehide）必须停止麦克风、关闭 WS、释放 Wake Lock；页面重渲染不得中断正在进行的说话（状态放模块级）。
 - 代码注释用中文。
 
 ## 11. 文档（`README.md` + `docs/`）要求
@@ -390,6 +408,7 @@ player.discover({ timeoutMs })
 6. `docs/api.md`：接口简表（可直接引用本契约 §7）。
 7. `docs/usage.md`：老师视角使用手册：10 分钟上线、首次配置（设置/PIN/音箱/作息表模板/调休日历）、演练验收、日常操作、按场景查操作、定期检查清单与常见坑。
 8. `docs/xiaomi-tts.md`：小爱云端语音播报（可选通道）：适用型号、账号凭据准备、启用步骤、限制与排错。
+9. `docs/phone-talk.md`：实时喊话：原理与限制、HTTPS 证书生成（`tools/make-cert.bat`）、播放端使用、手机访问、延迟/音质、排错表与安全说明。
 
 文档中链接真实可信（可引用小米官方帮助页等），命令与文件名必须和仓库一致。`.bat`/`.sh` 要能用（UTF-8、检测 node、提示地址）。
 
@@ -398,6 +417,8 @@ player.discover({ timeoutMs })
 - `node --test`（或 `npm test`）全部通过。
 - `node src/server.js` 启动无报错，`curl http://127.0.0.1:8787/api/health` 返回 ok。
 - 集成测试（backend）：启动临时端口 + 临时 DATA_DIR，覆盖：health、state、CRUD 日程、bulk shift/bell/volume、模板、上传铃声、日志、备份、PIN 登录流程（错误/正确 token）、SSE 至少收到 hello 与一次 state。
+- 实时喊话集成测试：Node 内置 WebSocket 客户端模拟 talk/play，覆盖二进制音频转发、presence 状态、TALKER_BUSY、同 clientId 重连替换、PIN 开启后未授权 401 / 带 token 可连。
+- HTTPS：`tools/make-cert.ps1` 生成的证书（`data/certs/server.pfx`）能在 8443 端口启动 `https` 与 `wss`；无证书时服务照常启动且 `httpsReady=false`。
 - 调度器单测（lead）：日历覆盖、周末/调休、skip/extra、fired 去重、宽限补播、next 跨天、时区本地时间正确。
 - 前端：Chrome 无报错打开（控制台 error 为空），主要流程手工可用；`/manifest.webmanifest` 与 `/sw.js` 可访问；移动端 375px 无横向滚动。
 - 所有 Agent 完成后在报告里列出：改动文件、运行过的命令与结果、未解决风险、给 lead 的集成注意事项。

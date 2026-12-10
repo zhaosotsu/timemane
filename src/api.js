@@ -117,6 +117,8 @@ export function buildRuntime(state, ctx = {}) {
       lanIps: Array.isArray(serverInfo.lanIps) ? [...serverInfo.lanIps] : [],
       extraPorts: Array.isArray(serverInfo.extraPorts) ? [...serverInfo.extraPorts] : [],
       mdnsHost: serverInfo.mdnsHost || '',
+      httpsPort: Number(serverInfo.httpsPort) || 0,
+      httpsReady: serverInfo.httpsReady === true,
       startedAt: serverInfo.startedAt || new Date(startedAtMs).toISOString(),
       uptimeMs: Math.max(0, Date.now() - startedAtMs),
     },
@@ -567,6 +569,7 @@ export function createApi({
   serverInfo = {},
   tickMs = DEFAULT_TICK_MS,
   dataDir = null,
+  talk = null,
 } = {}) {
   if (!store) throw new Error('createApi 需要 store');
   const startedAtMs = Number(serverInfo.startedAtMs) || Date.now();
@@ -619,6 +622,7 @@ export function createApi({
     { method: 'POST', parts: ['settings', 'pin'], handler: hSetPin },
     { method: 'GET', parts: ['xiaomi', 'status'], handler: hXiaomiStatus },
     { method: 'POST', parts: ['xiaomi', 'test'], handler: hXiaomiTest },
+    { method: 'GET', parts: ['talk', 'status'], handler: hTalkStatus },
     { method: 'POST', parts: ['schedules'], handler: hCreateSchedule },
     { method: 'POST', parts: ['schedules', 'bulk'], handler: hBulkSchedules },
     { method: 'POST', parts: ['schedules', 'template'], handler: hTemplateSchedules },
@@ -671,6 +675,19 @@ export function createApi({
   }
 
   /* ---------------- 各端点实现 ---------------- */
+
+  function hTalkStatus(req, res) {
+    const status = talk && typeof talk.status === 'function'
+      ? talk.status()
+      : { talker: null, listeners: 0, updatedAt: new Date().toISOString() };
+    sendJson(res, 200, {
+      ...status,
+      httpsPort: Number(serverInfo.httpsPort) || 0,
+      httpsReady: serverInfo.httpsReady === true,
+      lanIp: serverInfo.lanIp || '',
+      mdnsHost: serverInfo.mdnsHost || '',
+    });
+  }
 
   function hHealth(req, res) {
     sendJson(res, 200, {

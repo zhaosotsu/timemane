@@ -171,6 +171,19 @@ async function handleApi(req, res, pathname, query) {
   if (method === 'GET' && pathname === '/api/auth') return sendJson(res, 200, { pinEnabled: false });
   if (method === 'POST' && pathname === '/api/login') return sendJson(res, 200, { token: 'mock-token', pinEnabled: false });
   if (method === 'GET' && pathname === '/api/state') return sendJson(res, 200, snapshot());
+  if (method === 'GET' && pathname === '/api/talk/status') {
+    // 预览用：没有真实 WebSocket，返回静态状态
+    return sendJson(res, 200, {
+      talker: null,
+      listeners: 0,
+      stats: { framesIn: 0, bytesIn: 0, framesOut: 0, talkTotalMs: 0 },
+      updatedAt: new Date().toISOString(),
+      httpsPort: 8443,
+      httpsReady: false,
+      lanIp: '192.168.1.106',
+      mdnsHost: 'timemane.local',
+    });
+  }
   if (method === 'GET' && pathname === '/api/logs') {
     const limit = Math.min(500, Number(query.get('limit') || 200));
     return sendJson(res, 200, { logs: state.logs.slice(0, limit) });

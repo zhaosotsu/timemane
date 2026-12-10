@@ -14,6 +14,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | --- | --- |
 | 📅 作息表 | 按星期设置每天的打铃时间，支持「小学 / 初中 / 高中」模板一键生成；行内快速改时间 / 换铃声 / 调音量，勾选后可批量启停、批量换铃声、批量设音量、整体平移 |
 | 🎚️ 快捷调节 | 顶栏常驻音量面板（全局音量 + 快捷档位 + 全局静音 + 各音箱音量），任何页面随手可调；试听按该日程/全局音量播放 |
+| 🎙️ 实时喊话 | 手机当麦克风、电脑当喇叭：同一 WiFi 内实时传声（延迟约 0.1–0.4 秒），适合临时通知、广播找人；走服务器电脑声卡，不经过小爱音箱，需要 HTTPS（自动生成证书），见 [docs/phone-talk.md](docs/phone-talk.md) |
 | 🔔 铃声库 | 自带内置铃声（上课铃、下课铃、预备铃等），也可上传自己的 mp3 / wav / m4a / ogg / flac（≤ 20 MB） |
 | 📢 多音箱管理 | 自动发现局域网内支持 DLNA 的小爱音箱，手动填 IP 也能添加；每个音箱可单独启用、调音量、测试播放 |
 | 🗓️ 调休日历 | 假日、调休上班、考试等特殊日期可单独设置：跳过某些日程，或临时追加额外铃声 |
@@ -51,6 +52,12 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | 顶栏音量面板 | 作息表快速换铃声 |
 | --- | --- |
 | ![顶栏音量面板](docs/images/volume-panel.png) | ![作息表快速换铃声](docs/images/schedules-quick.png) |
+
+实时喊话：手机当话筒，电脑当喇叭（电脑上开一个播放端小窗口即可）。
+
+| 喊话页 | 电脑播放端 |
+| --- | --- |
+| ![喊话页](docs/images/talk.png) | ![电脑播放端](docs/images/player.png) |
 
 手机端（Android 浏览器，可添加到主屏幕）：
 
@@ -147,15 +154,17 @@ timemane/
 │  ├─ store.js                状态读写（原子写入）
 │  ├─ auth.js / sse.js / presence.js / net.js
 │  ├─ mdns.js                 内置 mDNS：把 timemane.local 指向本机（可选，默认开启）
+│  ├─ ws.js / talk.js         实时喊话：零依赖 WebSocket 服务端 + 音频中继
 │  ├─ core/                   纯逻辑：状态模型、日程计算、铃声目录
 │  ├─ player/                 播放编排、SSDP 发现、DLNA、本机播放
 │  └─ xiaomi/                 可选：小爱云端语音播报（云接口签名、TTS 编排）
 ├─ test/                      node:test 单元/集成测试
-├─ tools/                     铃声/图标构建、示例数据、冒烟测试、截图与小米账号导入脚本
+├─ tools/                     铃声/图标构建、示例数据、冒烟测试、截图、小米账号导入、HTTPS 证书生成
 └─ docs/                      细分文档
    ├─ usage.md                使用手册：首次配置、日常操作、场景速查
    ├─ xiaoai-dlna.md          小爱音箱 DLNA 原理、型号、排查
    ├─ xiaomi-tts.md           不支持 DLNA 时的云端语音播报（可选）
+   ├─ phone-talk.md           手机实时喊话：证书、播放端、使用与排错
    ├─ android.md              Android / PWA / Termux
    ├─ windows-deploy.md       Windows 安装、防火墙、自启、改端口
    ├─ faq.md                  常见问题
@@ -191,6 +200,7 @@ timemane/
 | --- | --- | --- |
 | [docs/usage.md](docs/usage.md) | 第一次使用的老师 | 10 分钟上线、首次配置逐步操作、日常使用、按场景查操作、定期检查清单 |
 | [docs/xiaomi-tts.md](docs/xiaomi-tts.md) | 小爱不支持 DLNA 的老师 | 云端语音播报的账号准备、启用步骤、限制与排错 |
+| [docs/phone-talk.md](docs/phone-talk.md) | 想用手机喊话的老师 | 实时喊话原理、HTTPS 证书生成、播放端、使用步骤与排错 |
 | [docs/windows-deploy.md](docs/windows-deploy.md) | 电教/总务老师 | Node 安装、双击启动、防火墙（TCP 8787 / SSDP UDP 1900）、固定 IP、开机自启、数据目录、改端口 |
 | [docs/android.md](docs/android.md) | 手机使用者 | 浏览器访问、添加到主屏幕、PWA 能力边界、Termux 运行服务器、常见问题 |
 | [docs/xiaoai-dlna.md](docs/xiaoai-dlna.md) | 管音箱的老师 | DLNA 原理、开启步骤、支持型号表、发现失败排查、不支持 DLNA 的替代方案 |
@@ -214,6 +224,7 @@ timemane/
 | 启动报「端口被占用」 | [faq.md 第 10 节](docs/faq.md) |
 | 换端口 / 改了端口后手机打不开 | [windows-deploy.md · 修改端口](docs/windows-deploy.md) |
 | 想用 timemane.local 这种好记地址 / 打不开 | [faq.md 第 13 节](docs/faq.md) |
+| 想用手机喊话（电脑出声） | 先运行 `tools\make-cert.bat` 生成 HTTPS 证书并重启，详见 [phone-talk.md](docs/phone-talk.md) |
 
 ---
 
@@ -221,6 +232,7 @@ timemane/
 
 - 运行时：Node.js ≥ 20（零第三方运行时依赖，不需要 `npm install`）。
 - 启动：`node src/server.js`（默认 `0.0.0.0:8787`，`DATA_DIR=./data`）。
+- 实时喊话：内置零依赖 WebSocket（`src/ws.js`），手机走 HTTPS `8443`（证书用 `tools/make-cert.bat` 生成到 `data/certs/`）；`HTTPS_PORT=0` 可关闭 HTTPS 监听。
 - 好记地址：启动时内置 mDNS 广播 `timemane.local`，并额外尝试监听 80 端口；`MDNS=0` 关闭广播，`MDNS_NAME=bell` 改名，`EXTRA_PORTS=0` 关闭 80 别名。
 - 测试：`npm test`（即 `node --test`，自动发现 `test/` 下的测试文件）。
 - 健康检查：`http://127.0.0.1:8787/api/health`。

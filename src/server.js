@@ -5,6 +5,7 @@
  * - SIGINT/SIGTERM 优雅退出：停调度 → 关 SSE → flush state → close server
  */
 import http from 'node:http';
+import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -19,6 +20,8 @@ import { createPlayer } from './player/index.js';
 import { getLanIps, getPrimaryLanIp } from './net.js';
 import { createApi } from './api.js';
 import { createMdnsResponder, MDNS_NAME_DEFAULT } from './mdns.js';
+import { acceptWebSocket, rejectUpgrade } from './ws.js';
+import { createTalkHub } from './talk.js';
 
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 
@@ -194,8 +197,33 @@ function serveFile(req, res, filePath, { cacheControl = 'public, max-age=300', c
 /* ------------------------------------------------------------------ */
 
 /**
+ * 读取 <data>/certs 下的 HTTPS 证书（有 PFX 用 PFX，否则用 PEM 的 key + crt）
+ * @param {string} dataDir
+ * @returns {object|null} https.createServer 的证书选项
+ */
+function loadHttpsOptions(dataDir) {
+  const certDir = path.join(dataDir, 'certs');
+  const pfxPath = path.join(certDir, 'server.pfx');
+  const passPath = path.join(certDir, 'pfx-pass.txt');
+  const keyPath = path.join(certDir, 'server.key');
+  const certPath = path.join(certDir, 'server.crt');
+  try {
+    if (fs.existsSync(pfxPath)) {
+      const passphrase = fs.existsSync(passPath) ? fs.readFileSync(passPath, 'utf8').trim() : '';
+      return { pfx: fs.readFileSync(pfxPath), passphrase };
+    }
+    if (fs.existsSync(keyPath) && fs.existsSync(certPath)) {
+      return { key: fs.readFileSync(keyPath), cert: fs.readFileSync(certPath) };
+    }
+  } catch (error) {
+    console.error('[TimeMane] 读取 HTTPS 证书失败：', error?.message || error);
+  }
+  return null;
+}
+
+/**
  * 创建 TimeMane 服务（不自动监听，除非 listen 完成）
- * @param {{port?:number, host?:string, dataDir?:string, autoDiscover?:boolean}} [options]
+ * @param {{port?:number, host?:string, dataDir?:string, autoDiscover?:boolean, httpsPort?:number|null}} [options]
  * @returns {Promise<object>}
  */
 export async function createServer({
@@ -205,6 +233,7 @@ export async function createServer({
   autoDiscover = null,
   tickMs = 1000,
   extraPorts = [],
+  httpsPort = null,
 } = {}) {
   const resolvedDataDir = dataDir ? path.resolve(dataDir) : path.join(ROOT_DIR, 'data');
   const catalog = loadBellCatalog();
@@ -237,6 +266,61 @@ export async function createServer({
     },
   });
   const auth = createAuth(store);
+
+  // 实时喊话：手机麦克风 → 服务器（本进程只转发二进制音频帧）→ 电脑播放端
+  const talk = createTalkHub({
+    logger: console,
+    onEvent: (type, info) => {
+      if (closed) return;
+      if (type !== 'talk-start' && type !== 'talk-stop') return;
+      try {
+        const started = type === 'talk-start';
+        addLog(store, {
+          type: 'play',
+          level: 'info',
+          result: 'ok',
+          title: started ? '实时喊话开始' : '实时喊话结束',
+          detail: started
+            ? `${info.name || '手机麦克风'}开始说话（电脑播放端 ${info.listeners} 台在线）`
+            : `${info.name || '手机麦克风'}结束说话`,
+          source: 'manual',
+        });
+        store.commit({ reason: 'mutation' });
+      } catch {
+        /* 记录日志失败不影响喊话 */
+      }
+    },
+  });
+
+  /** 处理 /ws/talk 的 WebSocket 升级（HTTP 与 HTTPS 共用） */
+  function handleTalkUpgrade(req, socket, head) {
+    let url;
+    try {
+      url = new URL(String(req.url || '/'), 'http://localhost');
+    } catch {
+      rejectUpgrade(socket, 400, '请求地址无效');
+      return;
+    }
+    if (url.pathname !== '/ws/talk') {
+      rejectUpgrade(socket, 404, '未知的 WebSocket 路径');
+      return;
+    }
+    if (!auth.verifyRequest(req)) {
+      rejectUpgrade(socket, 401, '需要登录后使用实时喊话');
+      return;
+    }
+    const conn = acceptWebSocket(req, socket, head);
+    if (!conn) {
+      rejectUpgrade(socket, 400, '不是合法的 WebSocket 请求');
+      return;
+    }
+    talk.attach(conn, {
+      role: url.searchParams.get('role') || 'talk',
+      name: url.searchParams.get('name') || '',
+      clientId: url.searchParams.get('clientId') || '',
+    });
+  }
+
   const player = createPlayer({
     store,
     getAudioBaseUrl: () => {
@@ -244,7 +328,7 @@ export async function createServer({
       return `http://${ip}:${serverInfo.port}`;
     },
   });
-  api = createApi({ store, sse, presence, auth, player, serverInfo, tickMs, dataDir: resolvedDataDir });
+  api = createApi({ store, sse, presence, auth, player, serverInfo, tickMs, dataDir: resolvedDataDir, talk });
 
   function uploadDirOf() {
     return path.join(resolvedDataDir, 'bells', 'uploads');
@@ -376,6 +460,7 @@ export async function createServer({
   function createHttpServerInstance() {
     const instance = http.createServer(requestListener);
     attachClientError(instance);
+    instance.on('upgrade', handleTalkUpgrade);
     return instance;
   }
 
@@ -440,6 +525,33 @@ export async function createServer({
     }
   }
   serverInfo.extraPorts = servedExtraPorts;
+
+  // 可选 HTTPS：浏览器只在「安全上下文」里允许使用麦克风（http://局域网IP 不允许）。
+  // 证书由 tools/make-cert.ps1 生成到 <data>/certs（PFX 或 PEM 均可），默认 HTTPS 端口 8443。
+  let httpsServer = null;
+  const wantedHttpsPort = httpsPort === null || httpsPort === undefined
+    ? Number(process.env.HTTPS_PORT) || 8443
+    : Number(httpsPort);
+  const httpsOptions = loadHttpsOptions(resolvedDataDir);
+  if (httpsOptions && Number.isInteger(wantedHttpsPort) && wantedHttpsPort > 0 && wantedHttpsPort !== serverInfo.port) {
+    try {
+      httpsServer = https.createServer(httpsOptions, requestListener);
+      attachClientError(httpsServer);
+      httpsServer.on('upgrade', handleTalkUpgrade);
+      await listenOn(httpsServer, wantedHttpsPort);
+      serverInfo.httpsPort = wantedHttpsPort;
+      serverInfo.httpsReady = true;
+    } catch (error) {
+      console.error('[TimeMane] HTTPS 启动失败（手机麦克风将不可用）：', error?.message || error);
+      try {
+        httpsServer?.close();
+      } catch {
+        /* 忽略 */
+      }
+      httpsServer = null;
+    }
+  }
+  if (!serverInfo.httpsReady) serverInfo.httpsReady = false;
 
   api.startScheduler({ tickMs });
 
@@ -513,6 +625,11 @@ export async function createServer({
         /* 忽略 */
       }
       try {
+        talk.closeAll();
+      } catch {
+        /* 忽略 */
+      }
+      try {
         presence.stop();
       } catch {
         /* 忽略 */
@@ -532,7 +649,7 @@ export async function createServer({
       } catch (error) {
         console.error('[TimeMane] 退出时保存状态失败：', error?.message || error);
       }
-      await Promise.all([server, ...extraServers].map((target) => closeHttpServer(target)));
+      await Promise.all([server, ...extraServers, ...(httpsServer ? [httpsServer] : [])].map((target) => closeHttpServer(target)));
       for (const extraServer of extraServers) {
         try {
           extraServer.closeAllConnections?.();
@@ -552,9 +669,12 @@ export async function createServer({
     sse,
     presence,
     auth,
+    talk,
     serverInfo,
     port: serverInfo.port,
     extraPorts: servedExtraPorts,
+    httpsPort: serverInfo.httpsPort || 0,
+    httpsReady: Boolean(serverInfo.httpsReady),
     dataDir: resolvedDataDir,
     close,
   };
@@ -594,6 +714,14 @@ function printBanner(instance, { mdns = null } = {}) {
   } else {
     lines.push('  好记地址：   未启用（mDNS 不可用，可继续用上面的 IP 地址）');
   }
+  if (serverInfo.httpsReady) {
+    lines.push(
+      `  手机喊话：   https://${serverInfo.lanIp}:${serverInfo.httpsPort}/#/talk   ← 手机麦克风必须用 https`,
+      '               （首次打开要点「高级 → 继续前往」信任本机自签名证书）',
+    );
+  } else {
+    lines.push('  手机喊话：   未启用 HTTPS（手机麦克风需要 HTTPS：先运行 tools\\make-cert.ps1 再重启）');
+  }
   lines.push(
     `  音箱数量：   ${speakers.length} 台可用（DLNA ${dlnaCount} 台，本机声卡 ${localCount} 台）`,
     `  当前模式：   ${mode}`,
@@ -627,10 +755,14 @@ async function main() {
   const port = Number(process.env.PORT) || 8787;
   const dataDir = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : undefined;
   const extraPorts = parseExtraPorts(process.env.EXTRA_PORTS, port);
+  const rawHttpsPort = String(process.env.HTTPS_PORT || '').trim();
+  const httpsPort = ['0', 'off', 'false', 'no'].includes(rawHttpsPort.toLowerCase())
+    ? 0
+    : (rawHttpsPort ? Number(rawHttpsPort) : null);
 
   let instance;
   try {
-    instance = await createServer({ port, host: '0.0.0.0', dataDir, extraPorts });
+    instance = await createServer({ port, host: '0.0.0.0', dataDir, extraPorts, httpsPort });
   } catch (error) {
     if (error && error.code === 'EADDRINUSE') {
       console.error(`\n[TimeMane] 端口 ${port} 已被占用！`);

@@ -231,6 +231,9 @@ export const api = {
     timeoutMs: 30000,
   }),
 
+  // 实时喊话状态（在线播放端/说话端、HTTPS 是否就绪）
+  talkStatus: () => apiFetch('/api/talk/status'),
+
   // 作息表
   createSchedule: (payload) => apiFetch('/api/schedules', { method: 'POST', body: payload }),
   updateSchedule: (id, payload) => apiFetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),

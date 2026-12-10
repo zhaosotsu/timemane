@@ -141,9 +141,12 @@ class Cdp {
 async function main() {
   const profile = path.join(os.tmpdir(), `tm-cdp-${Date.now()}`);
   fs.mkdirSync(profile, { recursive: true });
+  // 额外 Chrome 参数（例如 --ignore-certificate-errors、--use-fake-device-for-media-stream）
+  const extraArgs = String(process.env.CHROME_ARGS || '').split(/\s+/).filter(Boolean);
   const chrome = spawn(
     chromePath,
     [
+      ...extraArgs,
       '--headless=new',
       '--disable-gpu',
       '--no-first-run',
@@ -236,7 +239,12 @@ async function main() {
       await sleep(step.delay ?? 2200);
 
       if (step.evalSource) {
-        const evaled = await cdp.send('Runtime.evaluate', { expression: step.evalSource, returnByValue: true, awaitPromise: true });
+        const evaled = await cdp.send('Runtime.evaluate', {
+          expression: step.evalSource,
+          returnByValue: true,
+          awaitPromise: true,
+          userGesture: true,
+        });
         if (evaled.exceptionDetails) {
           console.log(`⚠ ${step.url} 页面脚本执行失败：${evaled.exceptionDetails.text || ''}`);
           process.exitCode = 2;

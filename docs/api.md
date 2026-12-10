@@ -78,6 +78,18 @@
 | --- | --- | --- | --- |
 | GET | `/api/xiaomi/status` | 配置状态与音箱列表：`{ configured, attached, devices:[{did,name,model,online}], importedAt, lastAt, lastError, settings }` | 需 |
 | POST | `/api/xiaomi/test` | 发送一次测试播报：`{ text? }`；需先运行 `node tools/xiaomi-auth.js` 生成 `data/xiaomi-tts.json` | 需 |
+| GET | `/api/talk/status` | 实时喊话状态：`{ talker, listeners, stats:{framesIn,bytesIn,framesOut,talkTotalMs}, httpsPort, httpsReady, lanIp, mdnsHost }` | 需 |
+
+### 实时喊话 WebSocket（`/ws/talk`）
+
+| 项 | 说明 |
+| --- | --- |
+| 地址 | `ws://<ip>:8787/ws/talk` 或 `wss://<ip>:8443/ws/talk`；参数 `role=talk\|play&name=&clientId=&token=` |
+| 鉴权 | 与接口相同：启用 PIN 后必须带 `token`（query 或 `X-Token`），否则返回 401 |
+| 音频 | 单声道 16kHz / Int16 小端、30ms（960 字节）一帧，二进制帧；服务端只转发、不落盘 |
+| 控制消息 | 文本帧 JSON：客户端 `{type:"start"\|"stop"\|"ping"}`；服务端 `{type:"welcome"}`、`{type:"presence",status}`、`{type:"error",code}`、`{type:"pong"}` |
+| 规则 | 同一时间仅一个 `talk`；同 `clientId` 重连会替换旧连接；`play` 可多个 |
+| HTTPS | 证书放 `data/certs/server.pfx`（或 `server.key`+`server.crt`），端口 `HTTPS_PORT` 默认 8443；由 `tools/make-cert.ps1` 生成 |
 
 ### 作息表
 

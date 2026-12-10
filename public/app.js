@@ -29,6 +29,7 @@ import { runtimeClients, clientKey } from './js/model.js';
 import * as dashboardPage from './js/pages/dashboard.js';
 import * as schedulesPage from './js/pages/schedules.js';
 import * as bellsPage from './js/pages/bells.js';
+import * as talkPage from './js/pages/talk.js';
 import * as speakersPage from './js/pages/speakers.js';
 import * as calendarPage from './js/pages/calendar.js';
 import * as logsPage from './js/pages/logs.js';
@@ -39,13 +40,14 @@ const NAV = [
   { id: 'dashboard', label: '总览', icon: 'dashboard', page: dashboardPage },
   { id: 'schedules', label: '作息表', icon: 'schedule', page: schedulesPage },
   { id: 'bells', label: '铃声库', icon: 'bell', page: bellsPage },
+  { id: 'talk', label: '喊话', icon: 'mic', page: talkPage },
   { id: 'speakers', label: '音箱', icon: 'speaker', page: speakersPage },
   { id: 'calendar', label: '日历', icon: 'calendar', page: calendarPage },
   { id: 'logs', label: '日志', icon: 'logs', page: logsPage },
   { id: 'settings', label: '设置', icon: 'settings', page: settingsPage },
 ];
 const PAGE_MAP = new Map(NAV.map((item) => [item.id, item]));
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 
 const app = {
   clientId: '',
