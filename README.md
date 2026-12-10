@@ -20,7 +20,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | 🗓️ 调休日历 | 假日、调休上班、考试等特殊日期可单独设置：跳过某些日程，或临时追加额外铃声 |
 | 🔄 实时同步 | Windows 和 Android 通过 SSE 长连接实时联动，改一处全部端立即刷新，倒计时以服务器时间为准 |
 | 🔇 全局静音 / 模拟 | 静音：到点记录日志但不发声；模拟模式：完全不发包，只走流程，适合演示和排错 |
-| 🖥️ 本机声卡打铃 | 没有可用音箱时，到点直接用服务器电脑的声卡出声（`localFallback`）——只用一台电脑也能可靠打铃；配套 `tools\autostart.bat` 开机自启、`tools\doctor.bat` 一键体检、`tools\fix-sleep.bat` 关闭自动睡眠，见 [docs/pc-only.md](docs/pc-only.md) |
+| 🖥️ 本机声卡打铃 | 没有可用音箱时，到点直接用服务器电脑的声卡出声（`localFallback`）——只用一台电脑也能可靠打铃；配套 `tools\autostart.bat` 开机自启、`tools\doctor.bat` 一键体检、`tools\fix-sleep.bat` 关闭自动睡眠、`tools\night-mode.bat` 夜间自动休眠/早晨唤醒，见 [docs/pc-only.md](docs/pc-only.md) |
 | 📦 单文件 EXE | 不想装 Node、不想看黑窗口？可构建成 **41 MB 的 `TimeMane.exe`**（内置 Node.js 运行时）：双击启动、自动解压、首次可导入原配置，维护命令 `--stop / --status / --doctor / --autostart` 全在 exe 里，见 [docs/exe.md](docs/exe.md) |
 | 🌐 好记地址 | 内置 mDNS 广播，同一 WiFi 下用 **<http://timemane.local>** 打开（Windows 与 Android 12+ 原生支持，免记 IP、免改 hosts/DNS；也可回到 IP 地址） |
 | 🎨 外观主题 | 默认浅色，可一键切换深色或跟随系统（顶栏太阳/月亮按钮、设置 → 外观），切换带平滑动效；手机、电脑可各自设置 |
@@ -167,7 +167,7 @@ timemane/
 │  ├─ player/                 播放编排、SSDP 发现、DLNA、本机播放
 │  └─ xiaomi/                 可选：小爱云端语音播报（云接口签名、TTS 编排）
 ├─ test/                      node:test 单元/集成测试
-├─ tools/                     构建/运维工具：铃声/图标构建、冒烟测试、截图、小米账号导入、HTTPS 证书、开机自启（autostart.bat）、电脑体检（doctor.bat）、关睡眠（fix-sleep.bat）、单文件 EXE 打包（build-exe.ps1 + launcher/）
+├─ tools/                     构建/运维工具：铃声/图标构建、冒烟测试、截图、小米账号导入、HTTPS 证书、开机自启（autostart.bat）、电脑体检（doctor.bat）、关睡眠（fix-sleep.bat）、夜间免打扰（night-mode.bat：晚上休眠/早晨唤醒）、单文件 EXE 打包（build-exe.ps1 + launcher/）
 └─ docs/                      细分文档
    ├─ usage.md                使用手册：首次配置、日常操作、场景速查
    ├─ pc-only.md              只用电脑打铃：接线、防睡眠、开机自启、体检与失效排查
@@ -209,7 +209,7 @@ timemane/
 | 文档 | 适合谁 | 内容 |
 | --- | --- | --- |
 | [docs/usage.md](docs/usage.md) | 第一次使用的老师 | 10 分钟上线、首次配置逐步操作、日常使用、按场景查操作、定期检查清单 |
-| [docs/pc-only.md](docs/pc-only.md) | 小爱不能联动 / 只用电脑打铃 | 方案对比、音箱接线、防睡眠、开机自启与自动登录、`tools\doctor.bat` 体检、失效排查 |
+| [docs/pc-only.md](docs/pc-only.md) | 小爱不能联动 / 只用电脑打铃 | 方案对比、音箱接线、防睡眠、开机自启与自动登录、夜间免打扰（自动休眠+唤醒）、`tools\doctor.bat` 体检、失效排查 |
 | [docs/exe.md](docs/exe.md) | 不想装 Node / 想给别的电脑部署 | 单文件 `TimeMane.exe`：双击即用、`--stop/--status/--doctor/--autostart` 命令、首次导入配置、数据位置、自己构建；为什么没有 APK、手机用 PWA |
 | [docs/xiaomi-tts.md](docs/xiaomi-tts.md) | 小爱不支持 DLNA 的老师 | 云端语音播报的账号准备、启用步骤、限制与排错 |
 | [docs/phone-talk.md](docs/phone-talk.md) | 想用手机喊话的老师 | 实时喊话原理、HTTPS 证书生成、播放端、使用步骤与排错 |
