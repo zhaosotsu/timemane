@@ -86,7 +86,7 @@
 | POST | `/api/schedules` | 新增：`{ name, time, days, bellId, type?, enabled?, targets?, volume?, remark? }` | 需 |
 | PATCH | `/api/schedules/:id` | 部分更新（同上字段） | 需 |
 | DELETE | `/api/schedules/:id` | 删除 | 需 |
-| POST | `/api/schedules/bulk` | 批量：`{ action: "enable"\|"disable"\|"delete"\|"shift", ids?, minutes? }`；`shift` 平移时间（可为负） | 需 |
+| POST | `/api/schedules/bulk` | 批量：`{ action: "enable"\|"disable"\|"delete"\|"shift"\|"bell"\|"volume", ids?, minutes?, bellId?, volume? }`；`shift` 平移时间（可为负）；`bell` 统一换铃声；`volume` 统一音量（0–100，`null` = 跟随全局） | 需 |
 | POST | `/api/schedules/template` | 从内置模板生成：`{ template: "primary"\|"middle"\|"high", replace? }` | 需 |
 
 ### 铃声

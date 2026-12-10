@@ -21,6 +21,12 @@ const { bells } = loadBellCatalog();
 
 let state = normalizeState(JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'examples', 'state.sample.json'), 'utf8')), bells);
 state.settings.pinHash = '';
+// 演示用：让示例数据里的 DLNA 音箱显示为在线，截图/预览更直观
+const demoCheckedAt = new Date().toISOString();
+state.runtime.speakersStatus = {
+  'spk-demo-a': { online: true, checkedAt: demoCheckedAt, detail: '演示数据：在线', transport: 'STOPPED' },
+  'spk-demo-b': { online: true, checkedAt: demoCheckedAt, detail: '演示数据：在线', transport: 'STOPPED' },
+};
 const startedAt = new Date();
 
 const sseClients = new Set();
@@ -33,7 +39,7 @@ function runtime() {
   const now = new Date();
   return {
     server: {
-      version: '1.0.0-mock',
+      version: '1.4.0-mock',
       node: process.version,
       platform: process.platform,
       port: PORT,
@@ -160,7 +166,7 @@ async function handleApi(req, res, pathname, query) {
   const seg = pathname.replace(/^\/api\//, '').split('/').filter(Boolean);
 
   if (method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, name: 'timemane', version: '1.0.0-mock', uptimeMs: Date.now() - startedAt.getTime(), time: new Date().toISOString() });
+    return sendJson(res, 200, { ok: true, name: 'timemane', version: '1.4.0-mock', uptimeMs: Date.now() - startedAt.getTime(), time: new Date().toISOString() });
   }
   if (method === 'GET' && pathname === '/api/auth') return sendJson(res, 200, { pinEnabled: false });
   if (method === 'POST' && pathname === '/api/login') return sendJson(res, 200, { token: 'mock-token', pinEnabled: false });

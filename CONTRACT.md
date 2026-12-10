@@ -247,7 +247,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | POST | `/api/schedules` | 新增：`{ name, time, days, bellId, type?, enabled?, targets?, volume?, remark? }` | `201 { state, runtime }` |
 | PATCH | `/api/schedules/:id` | 部分字段更新（同上字段） | `{ state, runtime }` |
 | DELETE | `/api/schedules/:id` | 删除 | `{ state, runtime }` |
-| POST | `/api/schedules/bulk` | `{ action:"enable"\|"disable"\|"delete"\|"shift", ids?:[], minutes? }`；`shift` 把所有（或 ids）时间平移分钟数（可为负，越界丢弃并报告） | `{ state, runtime, affected }` |
+| POST | `/api/schedules/bulk` | `{ action:"enable"\|"disable"\|"delete"\|"shift"\|"bell"\|"volume", ids?:[], minutes?, bellId?, volume? }`；`shift` 把时间平移分钟数（可为负，越界丢弃并报告）；`bell` 统一换铃声（`bellId` 必须存在）；`volume` 统一音量（0–100，`null` = 跟随全局） | `{ state, runtime, affected }` |
 | POST | `/api/schedules/template` | `{ template:"primary"\|"middle"\|"high", replace?:false }` 从内置模板批量生成 | `{ state, runtime, created }` |
 | POST | `/api/bells/upload?name=xxx.mp3` | 原始二进制 body（`Content-Type: audio/mpeg` 等），≤20MB，支持 mp3/wav/m4a/ogg/flac | `201 { state, runtime, bell }` |
 | PATCH | `/api/bells/:id` | `{ name }`（内置铃声只允许改名） | `{ state, runtime }` |
@@ -354,13 +354,13 @@ player.discover({ timeoutMs })
 
 1. **登录页**：`GET /api/auth` 若 `pinEnabled` 显示 PIN 输入（大数字键盘友好），提交 `/api/login`，token 存 `localStorage`；401 时清 token 回登录页。未设 PIN 直接进主界面。
 2. **总览 Dashboard**：
-   - 顶部栏：学校名（点击可改）、当前日期/星期、模式徽章（模拟模式/静音/离线）、服务器局域网地址、当前在线中控台设备（Windows/Android 小图标）。
+   - 顶部栏：学校名（点击可改）、当前日期/星期、模式徽章（模拟模式/静音/离线）、服务器局域网地址、当前在线中控台设备（Windows/Android 小图标）、音量快捷面板（点击展开：全局音量滑杆 + 快捷档位 + 全局静音 + 各音箱音量，任何页面都能调）。
    - 大号实时时钟 + 「下一条铃声」卡片（名称、时间、倒计时 00:12:34、将由哪些音箱播放）。
    - 今日时间轴：按时序列出今天全部条目（已播/待播/已跳过；调休日显示说明），每项可「立即播放」。
    - 快捷操作：手动播放（选铃声）、全部停止、音量滑杆（作用于所有音箱）、静音开关、试听（浏览器本地）。
    - 播放中状态条：正在播放的铃声/目标音箱/剩余时间/停止按钮。
    - 若 `runtime.speakers` 无在线音箱，显示引导卡片（去发现音箱 / 开启模拟模式）。
-3. **作息表 Schedules**：列表/表格（时间、名称、星期、铃声、目标、音量、启用），支持新增/编辑（弹窗：时间选择、星期多选、铃声下拉+试听、目标多选、音量、类型、备注）、删除、单条启停、批量选中断启用/删除/整体平移分钟；「从模板生成」按钮（小学/初中/高中）；键盘可操作（Enter 保存、Esc 取消）。
+3. **作息表 Schedules**：列表/表格（时间、名称、星期、铃声、目标、音量、启用），支持新增/编辑（弹窗：时间选择、星期多选、铃声下拉+试听、目标多选、音量滑块、类型、备注）、删除、单条启停、**行内快速调整**（点时间可输入或 ±1/±5/±10 分钟；点铃声弹出可试听的铃声选择器并即时生效；点音量弹出滑杆，可「跟随全局」或单独设置）、**批量操作**（启停/换铃声/设音量/删除/整体平移分钟，平移支持快捷档位）；「从模板生成」按钮（小学/初中/高中）；键盘可操作（Enter 保存、Esc 取消）。
 4. **铃声库 Bells**：内置铃声卡片（名称、类型、时长、试听、在音箱试播），上传自定义音频（拖拽/选择文件，显示上传进度与错误），重命名、删除（引用中给出提示）。
 5. **音箱 Speakers**：`发现音箱`（SSDP，带 loading 与结果列表，一键添加）、手动添加（IP + 端口，探测成功再保存）、每个音箱卡片（在线状态、模型、地址、位置、启用开关、单独音量、测试播放、删除、重命名）；显示「如何开启小爱 DLNA」帮助入口（文案见 docs）。
 6. **日历 Calendar**：月历视图，标记调休/假日，点击日期添加覆盖（假日/调休上班/自定义：跳过某些日程 + 额外铃声），学期起止日期；今日生效说明。
@@ -375,6 +375,7 @@ player.discover({ timeoutMs })
 - 端点与数据结构严格按 §7；不要在客户端自行计算日历/下次铃声（用 `runtime`）。
 - 页面状态管理简单可靠：单一 `state` 全局对象 + 渲染函数；避免复杂框架。
 - 外观主题：存储在 `localStorage["timemane-theme"]`（`light` / `dark` / `auto`，默认 `light`），仅对本设备生效；`index.html` 内联脚本需在样式表之前应用一次，避免首屏闪色；顶栏与「设置 → 外观」都能切换。
+- 快捷调节：顶栏音量面板常驻（点击展开，点外部 / Esc 关闭，重渲染后保持展开）；作息表行内快捷入口复用 `openPopover` 浮层；浮层 `z-index` 必须低于模态框；试听统一走 `auditionBell(bell, { volume })`，按「日程音量 → 全局音量」播放；音量 `null` 语义 = 跟随全局。
 - 代码注释用中文。
 
 ## 11. 文档（`README.md` + `docs/`）要求
@@ -396,7 +397,7 @@ player.discover({ timeoutMs })
 
 - `node --test`（或 `npm test`）全部通过。
 - `node src/server.js` 启动无报错，`curl http://127.0.0.1:8787/api/health` 返回 ok。
-- 集成测试（backend）：启动临时端口 + 临时 DATA_DIR，覆盖：health、state、CRUD 日程、bulk shift、模板、上传铃声、日志、备份、PIN 登录流程（错误/正确 token）、SSE 至少收到 hello 与一次 state。
+- 集成测试（backend）：启动临时端口 + 临时 DATA_DIR，覆盖：health、state、CRUD 日程、bulk shift/bell/volume、模板、上传铃声、日志、备份、PIN 登录流程（错误/正确 token）、SSE 至少收到 hello 与一次 state。
 - 调度器单测（lead）：日历覆盖、周末/调休、skip/extra、fired 去重、宽限补播、next 跨天、时区本地时间正确。
 - 前端：Chrome 无报错打开（控制台 error 为空），主要流程手工可用；`/manifest.webmanifest` 与 `/sw.js` 可访问；移动端 375px 无横向滚动。
 - 所有 Agent 完成后在报告里列出：改动文件、运行过的命令与结果、未解决风险、给 lead 的集成注意事项。

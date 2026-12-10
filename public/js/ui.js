@@ -251,6 +251,105 @@ export function openModal(options = {}) {
   };
 }
 
+/* ---------------------------------------------------------------- 浮层 */
+
+let activePopover = null;
+
+/**
+ * 轻量浮层：点击外部 / Esc / 滚动 / 缩放自动关闭，自动避让视口边缘。
+ * 对同一个锚点再次调用会关闭（实现"点按钮开关面板"）。
+ * @param {HTMLElement} anchor 定位锚点
+ * @param {Node|Node[]|string} content 面板内容
+ * @param {{align?:'start'|'end', className?:string, onClose?:Function}} [options]
+ * @returns {{el:HTMLElement, close:Function}|null}
+ */
+export function openPopover(anchor, content, { align = 'start', className = '', onClose = null } = {}) {
+  if (!(anchor instanceof HTMLElement)) return null;
+  if (activePopover && activePopover.anchor === anchor) {
+    activePopover.close();
+    return null;
+  }
+  if (activePopover) activePopover.close();
+
+  const panel = h('div', { class: `popover ${className}`.trim(), role: 'dialog' });
+  if (content instanceof Node) panel.appendChild(content);
+  else if (Array.isArray(content)) content.forEach((node) => node && panel.appendChild(node));
+  else if (typeof content === 'string') panel.innerHTML = content;
+  document.body.appendChild(panel);
+
+  function place() {
+    const rect = anchor.getBoundingClientRect();
+    const width = panel.offsetWidth || 300;
+    const height = panel.offsetHeight || 200;
+    const margin = 10;
+    let left = align === 'end' ? rect.right - width : rect.left;
+    left = Math.max(margin, Math.min(left, window.innerWidth - width - margin));
+    let top = rect.bottom + 8;
+    if (top + height > window.innerHeight - margin) {
+      const above = rect.top - height - 8;
+      top = above >= margin ? above : Math.max(margin, window.innerHeight - height - margin);
+    }
+    panel.style.left = `${Math.round(left)}px`;
+    panel.style.top = `${Math.round(top)}px`;
+  }
+  place();
+  requestAnimationFrame(() => panel.classList.add('popover-show'));
+
+  let closed = false;
+  const popover = {
+    el: panel,
+    anchor,
+    place,
+    close() {
+      if (closed) return;
+      closed = true;
+      if (activePopover === popover) activePopover = null;
+      document.removeEventListener('mousedown', onDocDown, true);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('scroll', onScroll, true);
+      panel.classList.remove('popover-show');
+      setTimeout(() => panel.remove(), 180);
+      if (typeof onClose === 'function') onClose();
+    },
+  };
+
+  function onDocDown(event) {
+    if (panel.contains(event.target) || anchor.contains(event.target)) return;
+    popover.close();
+  }
+  function onKey(event) {
+    if (event.key === 'Escape') {
+      event.stopPropagation();
+      popover.close();
+    }
+  }
+  function onResize() {
+    popover.close();
+  }
+  function onScroll(event) {
+    if (panel.contains(event.target)) return;
+    popover.close();
+  }
+
+  document.addEventListener('mousedown', onDocDown, true);
+  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('resize', onResize);
+  window.addEventListener('scroll', onScroll, true);
+  activePopover = popover;
+  return popover;
+}
+
+/** 关闭当前浮层（若有） */
+export function closePopover() {
+  if (activePopover) activePopover.close();
+}
+
+/** 当前是否已打开浮层 */
+export function hasPopover() {
+  return Boolean(activePopover);
+}
+
 /* -------------------------------------------------------------- 确认对话框 */
 
 /**

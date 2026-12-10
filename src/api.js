@@ -437,7 +437,11 @@ export function createScheduler({ store, player, xiaomiTts = null, onChange = nu
           } else {
             try {
               const text = buildAnnounceText(ttsSettings, item.name);
-              const result = await xiaomiTts.announce(text, { dids: ttsSettings.dids, volume: item.volume });
+              // 日程未单独设置音量时，跟随「全局默认音量」，让顶栏音量调节对语音播报同样生效
+              const announceVolume = item.volume !== null && item.volume !== undefined
+                ? item.volume
+                : (Number.isFinite(Number(settings.defaultVolume)) ? Number(settings.defaultVolume) : 60);
+              const result = await xiaomiTts.announce(text, { dids: ttsSettings.dids, volume: announceVolume });
               const nameList = (result.results || []).map((r) => `${r.name}${r.ok ? '✓' : '✗'}`).join('、');
               addLog(store, {
                 type: 'play',
@@ -930,12 +934,47 @@ export function createApi({
   async function hBulkSchedules(req, res) {
     const body = await readJson(req);
     const action = String(body.action || '');
-    if (!['enable', 'disable', 'delete', 'shift'].includes(action)) {
-      throw badRequest('INVALID_ACTION', '未知的批量操作（enable/disable/delete/shift）');
+    if (!['enable', 'disable', 'delete', 'shift', 'bell', 'volume'].includes(action)) {
+      throw badRequest('INVALID_ACTION', '未知的批量操作（enable/disable/delete/shift/bell/volume）');
     }
     const ids = Array.isArray(body.ids)
       ? [...new Set(body.ids.filter((id) => typeof id === 'string' && id))]
       : null;
+    if (action === 'bell') {
+      validateBell(body);
+      const bellId = body.bellId;
+      let affected = 0;
+      store.update((state) => {
+        for (const schedule of state.schedules || []) {
+          if (ids && !ids.includes(schedule.id)) continue;
+          schedule.bellId = bellId;
+          affected += 1;
+        }
+      }, { reason: 'mutation' });
+      sendJson(res, 200, snapshotWith({ affected, dropped: 0 }));
+      return;
+    }
+    if (action === 'volume') {
+      // volume = null 表示恢复「跟随全局默认音量」
+      let volume = null;
+      if (body.volume !== null && body.volume !== undefined) {
+        const parsed = Number(body.volume);
+        if (!Number.isFinite(parsed) || parsed < 0 || parsed > 100) {
+          throw badRequest('INVALID_VOLUME', '音量必须为 0–100 的数字，或 null 表示跟随全局音量');
+        }
+        volume = Math.round(parsed);
+      }
+      let affected = 0;
+      store.update((state) => {
+        for (const schedule of state.schedules || []) {
+          if (ids && !ids.includes(schedule.id)) continue;
+          schedule.volume = volume;
+          affected += 1;
+        }
+      }, { reason: 'mutation' });
+      sendJson(res, 200, snapshotWith({ affected, dropped: 0 }));
+      return;
+    }
     if (action === 'shift') {
       const minutes = Number(body.minutes);
       if (!Number.isFinite(minutes) || Math.round(minutes) === 0) {

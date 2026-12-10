@@ -10,6 +10,7 @@ import { applySnapshot, getState, getRuntime, serverNow, setAuth, setHealth, set
 import {
   initUI,
   openModal,
+  runAction,
   toast,
   toastError,
 } from './js/ui.js';
@@ -44,7 +45,7 @@ const NAV = [
   { id: 'settings', label: '设置', icon: 'settings', page: settingsPage },
 ];
 const PAGE_MAP = new Map(NAV.map((item) => [item.id, item]));
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.4.0';
 
 const app = {
   clientId: '',
@@ -61,6 +62,7 @@ const app = {
   enterTimer: null,
   bootTimer: null,
   unsub: null,
+  volumePopOpen: false,
 };
 
 /* ------------------------------------------------------------------ 启动 */
@@ -322,6 +324,7 @@ function routeFromHash() {
 
 function onHashChange() {
   const next = routeFromHash() || 'dashboard';
+  app.volumePopOpen = false;
   if (next === app.pageId) return;
   app.pageId = next;
   setActiveNav(next);
@@ -487,6 +490,25 @@ function renderTopbar() {
       renderTopbar();
     },
   }, icon(resolveMode(themeMode) === 'light' ? 'sun' : 'moon', 17));
+
+  const volumeValue = Number.isFinite(settings.defaultVolume) ? settings.defaultVolume : 60;
+  const volumeBtn = h('button', {
+    class: `icon-btn volume-toggle${app.volumePopOpen ? ' is-open' : ''}`.trim(),
+    type: 'button',
+    title: `音量 ${volumeValue}%（点击快速调节）`,
+    'aria-label': `音量 ${volumeValue}%，点击快速调节`,
+    'aria-expanded': app.volumePopOpen ? 'true' : 'false',
+    onClick: () => {
+      app.volumePopOpen = !app.volumePopOpen;
+      renderTopbar();
+    },
+  },
+  icon(settings.muteAll === true || volumeValue === 0 ? 'volumeOff' : 'volume', 17),
+  h('span', { class: 'volume-toggle-text', text: settings.muteAll === true ? '静音' : `${volumeValue}%` }));
+  const volumeWrap = h('div', { class: 'volume-pop' },
+    volumeBtn,
+    app.volumePopOpen ? buildVolumePanel(state) : null,
+  );
   const retryBtn = sseStatus === 'offline'
     ? h('button', { class: 'btn btn-ghost btn-sm topbar-retry', type: 'button', onClick: retryConnect }, icon('refresh', 15), '重连')
     : null;
@@ -524,6 +546,7 @@ function renderTopbar() {
     h('div', { class: 'topbar-meta' },
       badges,
       h('div', { class: 'topbar-right' },
+        volumeWrap,
         themeBtn,
         retryBtn,
         lanBtn,
@@ -551,6 +574,113 @@ function renderTopbar() {
     );
     sideStatus.classList.toggle('is-offline', sseStatus !== 'online');
   }
+}
+
+/* ------------------------------------------------------------ 音量快捷面板 */
+
+function applyGlobalVolume(volume) {
+  const value = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+  runAction(null, async () => {
+    const res = await api.setVolume(value);
+    if (res?.state) applySnapshot(res, 'mutation');
+    else renderTopbar();
+    toast(`全局音量已设为 ${value}%`, { type: 'success', timeout: 1600 });
+  });
+}
+
+function applyGlobalMute(muted) {
+  runAction(null, async () => {
+    const res = await api.patchSettings({ muteAll: Boolean(muted) });
+    if (res?.state) applySnapshot(res, 'mutation');
+    else renderTopbar();
+    toast(muted ? '已开启全局静音' : '已关闭全局静音', { type: muted ? 'warn' : 'success', timeout: 1800 });
+  });
+}
+
+function applySpeakerVolume(speaker, volume) {
+  const value = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+  runAction(null, async () => {
+    const res = await api.speakerVolume(speaker.id, value);
+    if (res?.state) applySnapshot(res, 'mutation');
+    else renderTopbar();
+    toast(`「${speaker.name}」音量已设为 ${value}%`, { type: 'success', timeout: 1600 });
+  });
+}
+
+/** 顶栏音量浮层：全局音量 + 快捷档位 + 各音箱音量 */
+function buildVolumePanel(state) {
+  const settings = state.settings || {};
+  const speakers = (state.speakers || []).filter((speaker) => speaker.enabled !== false);
+  const muted = settings.muteAll === true;
+  const value = Number.isFinite(settings.defaultVolume) ? settings.defaultVolume : 60;
+
+  const label = h('span', { class: 'range-value', text: `${value}%` });
+  const slider = h('input', {
+    type: 'range',
+    class: 'range',
+    min: '0',
+    max: '100',
+    step: '1',
+    value: String(value),
+    'aria-label': '全局音量',
+    onInput: (event) => { label.textContent = `${event.target.value}%`; },
+    onChange: (event) => applyGlobalVolume(event.target.value),
+  });
+
+  const chips = [0, 30, 60, 80, 100].map((item) => h('button', {
+    class: `quick-chip${item === value && !muted ? ' is-active' : ''}`.trim(),
+    type: 'button',
+    onClick: () => applyGlobalVolume(item),
+  }, item === 0 ? '静音' : `${item}%`));
+
+  const muteBtn = h('button', {
+    class: `quick-chip volume-mute${muted ? ' is-active' : ''}`.trim(),
+    type: 'button',
+    title: muted ? '取消全局静音' : '全局静音：到点不发声，但仍会记录日志',
+    onClick: () => applyGlobalMute(!muted),
+  }, icon(muted ? 'volume' : 'mute', 14), h('span', { text: muted ? '取消静音' : '静音' }));
+
+  const speakerNodes = [];
+  if (speakers.length) {
+    speakerNodes.push(h('div', { class: 'volume-sub-title' }, icon('speaker', 13), h('span', { text: '各音箱音量' })));
+    for (const speaker of speakers) {
+      const speakerValue = Number.isFinite(speaker.volume) ? speaker.volume : value;
+      const speakerLabel = h('span', { class: 'range-value', text: `${speakerValue}%` });
+      const speakerSlider = h('input', {
+        type: 'range',
+        class: 'range',
+        min: '0',
+        max: '100',
+        step: '1',
+        value: String(speakerValue),
+        'aria-label': `${speaker.name} 音量`,
+        onInput: (event) => { speakerLabel.textContent = `${event.target.value}%`; },
+        onChange: (event) => applySpeakerVolume(speaker, event.target.value),
+      });
+      speakerNodes.push(h('div', { class: 'volume-speaker-row' },
+        h('span', { class: 'volume-speaker-name', title: speaker.name, text: speaker.name }),
+        speakerSlider,
+        speakerLabel,
+      ));
+    }
+  }
+
+  const ttsEnabled = settings.xiaomiTts?.enabled === true;
+  const note = ttsEnabled
+    ? h('p', { class: 'volume-note' }, icon('speaker', 13), h('span', { text: '小爱语音播报也按此音量发声；日程单独设了音量的以日程为准。' }))
+    : h('p', { class: 'volume-note' }, icon('info', 13), h('span', { text: '日程单独设置音量时，以日程为准。' }));
+
+  return h('div', { class: 'volume-pop-panel', role: 'group', 'aria-label': '音量快捷调节' },
+    h('div', { class: 'volume-pop-head' },
+      h('span', { class: 'volume-pop-title' }, icon('volume', 15), h('span', { text: '全局音量' })),
+      muteBtn,
+    ),
+    h('div', { class: 'volume-control volume-pop-slider' }, slider, label),
+    h('div', { class: 'volume-chips' }, chips),
+    muted ? h('p', { class: 'volume-muted-tip' }, icon('mute', 13), h('span', { text: '全局静音中：到点不发声，但会记录日志。' })) : null,
+    speakerNodes.length ? h('div', { class: 'volume-speakers' }, speakerNodes) : null,
+    note,
+  );
 }
 
 /** 手动重连（离线模式下顶栏「重连」按钮） */
@@ -744,6 +874,21 @@ function bindGlobalEvents() {
   document.addEventListener('tm-audio-error', (event) => {
     const name = event?.detail?.name;
     toastError(new Error(name ? `无法试听「${name}」，请检查音频文件` : '无法试听该音频'));
+  });
+
+  // 顶栏音量浮层：点击面板外部或按 Esc 关闭
+  document.addEventListener('click', (event) => {
+    if (!app.volumePopOpen) return;
+    const target = event.target;
+    if (target instanceof Element && target.closest('.volume-pop')) return;
+    app.volumePopOpen = false;
+    renderTopbar();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (app.volumePopOpen && event.key === 'Escape') {
+      app.volumePopOpen = false;
+      renderTopbar();
+    }
   });
 }
 

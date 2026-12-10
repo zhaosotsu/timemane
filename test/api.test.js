@@ -288,6 +288,42 @@ test('作息表批量平移 / 启停 / 删除', async () => {
   assert.deepEqual(times, ['10:10', '23:55']);
 
   const ids = shifted.data.state.schedules.map((item) => item.id);
+  const bells = shifted.data.state.bells || [];
+  assert.ok(bells.length >= 2, '需要至少两个内置铃声用于批量换铃声测试');
+  const bellBulk = await call('POST', '/api/schedules/bulk', {
+    body: { action: 'bell', ids, bellId: bells[1].id },
+  });
+  assert.equal(bellBulk.status, 200);
+  assert.equal(bellBulk.data.affected, 2);
+  for (const schedule of bellBulk.data.state.schedules) {
+    assert.equal(schedule.bellId, bells[1].id);
+  }
+  const bellInvalid = await call('POST', '/api/schedules/bulk', {
+    body: { action: 'bell', ids, bellId: 'builtin-not-exist' },
+  });
+  assert.equal(bellInvalid.status, 400);
+  assert.equal(bellInvalid.data.error.code, 'BELL_NOT_FOUND');
+
+  const volumeBulk = await call('POST', '/api/schedules/bulk', {
+    body: { action: 'volume', ids, volume: 35 },
+  });
+  assert.equal(volumeBulk.status, 200);
+  assert.equal(volumeBulk.data.affected, 2);
+  for (const schedule of volumeBulk.data.state.schedules) {
+    assert.equal(schedule.volume, 35);
+  }
+  const volumeReset = await call('POST', '/api/schedules/bulk', {
+    body: { action: 'volume', ids: [ids[0]], volume: null },
+  });
+  assert.equal(volumeReset.status, 200);
+  const resetTarget = volumeReset.data.state.schedules.find((item) => item.id === ids[0]);
+  assert.equal(resetTarget.volume, null);
+  const volumeInvalid = await call('POST', '/api/schedules/bulk', {
+    body: { action: 'volume', ids, volume: 120 },
+  });
+  assert.equal(volumeInvalid.status, 400);
+  assert.equal(volumeInvalid.data.error.code, 'INVALID_VOLUME');
+
   const disabled = await call('POST', '/api/schedules/bulk', {
     body: { action: 'disable', ids: [ids[0]] },
   });

@@ -52,10 +52,10 @@ function finish(errored = false) {
 /**
  * 试听铃声
  * @param {object} bell state.bells 中的铃声对象
- * @param {{preferMp3?:boolean}} options
+ * @param {{preferMp3?:boolean, volume?:number|null}} options
  * @returns {Promise<boolean>} 是否成功开始播放
  */
-export async function auditionBell(bell, { preferMp3 = true } = {}) {
+export async function auditionBell(bell, { preferMp3 = true, volume = null } = {}) {
   const url = bellAudioUrl(bell, preferMp3);
   if (!url) {
     throw new Error('该铃声没有可播放的音频文件');
@@ -67,7 +67,12 @@ export async function auditionBell(bell, { preferMp3 = true } = {}) {
   }
   stopAudition();
   const el = ensureAudio();
-  current = { bellId: bell.id, name: bell.name, url };
+  // 按传入音量试听（0–100），留空则使用浏览器默认音量
+  const level = volume === null || volume === undefined
+    ? null
+    : Math.max(0, Math.min(100, Math.round(Number(volume)))) / 100;
+  el.volume = level === null ? 1 : level;
+  current = { bellId: bell.id, name: bell.name, url, volume: level };
   el.src = url;
   try {
     await el.play();
