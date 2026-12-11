@@ -31,7 +31,7 @@
 - `runtime.server` 字段：`version / node / platform / port / lanIp / lanIps / extraPorts / mdnsHost / startedAt / uptimeMs`。其中 `extraPorts` 是实际监听成功的额外端口（默认 `[80]`），`mdnsHost` 是本地域名（如 `"timemane.local"`，mDNS 未启用时为空串）。
 - 写接口：返回**最新快照** `{ "state": {...}, "runtime": {...} }`（创建类可能为 `201`，并附带 `bell`/`created`/`affected` 等字段）。
 - 登录：`{ "token", "pinEnabled" }`。
-- 健康检查：`{ ok, name, version, uptimeMs, time }`。
+- 健康检查：`{ ok, name, version, uptimeMs, time, httpsReady, httpsPort }`；`httpsReady/httpsPort` 供手机摄像头直播页（`/camera.html`）拼接 HTTPS 地址。
 
 **失败响应**：HTTP 4xx/5xx + 统一格式：
 
@@ -52,7 +52,7 @@
 
 | 方法 | 路径 | 用途 | 鉴权 |
 | --- | --- | --- | --- |
-| GET | `/api/health` | 健康检查，返回版本/运行时长/服务器时间 | 免 |
+| GET | `/api/health` | 健康检查，返回版本/运行时长/服务器时间/HTTPS 状态 | 免 |
 | GET | `/api/auth` | 查询是否启用 PIN | 免 |
 | POST | `/api/login` | `{ pin }` → `{ token, pinEnabled }` | 免 |
 
@@ -78,18 +78,49 @@
 | --- | --- | --- | --- |
 | GET | `/api/xiaomi/status` | 配置状态与音箱列表：`{ configured, attached, devices:[{did,name,model,online}], importedAt, lastAt, lastError, settings }` | 需 |
 | POST | `/api/xiaomi/test` | 发送一次测试播报：`{ text?, dids? }`（`dids` 可只发指定音箱，用于逐台排查）；需先运行 `node tools/xiaomi-auth.js` 生成 `data/xiaomi-tts.json` | 需 |
-| GET | `/api/talk/status` | 实时喊话状态：`{ talker, listeners, stats:{framesIn,bytesIn,framesOut,talkTotalMs}, httpsPort, httpsReady, lanIp, mdnsHost }` | 需 |
 
-### 实时喊话 WebSocket（`/ws/talk`）
+### 实时喊话与摄像头直播
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| GET | `/api/talk/status` | 喊话 / 摄像头直播状态与统计，字段见下方；前端每 3 秒轮询 | 需 |
+| WS | `/ws/talk?role=talk\|play\|camera\|view&name=&clientId=&token=` | 实时喊话与摄像头直播通道（JSON 控制消息 + 二进制帧），协议见下方 | 需（本机回环 `play`/`view` 免 token） |
+
+`GET /api/talk/status` 响应字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `talker` | object / null | 正在占用的手机麦克风：`{ name, clientId, speaking, since }`；没人连接时为 `null` |
+| `live` | object / null | 正在进行的摄像头直播：`{ name, clientId, since, mime }`（`mime` 如 `video/webm;codecs=vp8,opus`）；未开播为 `null` |
+| `cameraOnline` | boolean | 是否有手机摄像头已连接（连上但未开播也为 `true`） |
+| `listeners` | number | 已连接的电脑接收端音频端数量（`role=play`） |
+| `listenersReady` | number | 其中已自动开启声音（上报 `audio-state.ready=true`）的数量 |
+| `viewers` | number | 已连接的电脑接收端画面端数量（`role=view`） |
+| `stats.framesIn` / `stats.bytesIn` | number | 累加的喊话音频帧数 / 字节数（30ms PCM） |
+| `stats.framesOut` | number | 服务端转发出的二进制帧数（音频 + 视频） |
+| `stats.talkTotalMs` | number | 累计说话时长（毫秒，含当前进行中的一段） |
+| `stats.liveFramesIn` / `stats.liveBytesIn` | number | 摄像头 WebM 分片数 / 字节数 |
+| `stats.liveTotalMs` | number | 累计直播时长（毫秒，含当前进行中的一段） |
+| `httpsPort` / `httpsReady` | number / boolean | 手机麦克风、摄像头所需的 HTTPS 端口（默认 8443）与是否已就绪 |
+| `lanIp` / `mdnsHost` | string | 手机访问用的局域网 IP / 好记域名（用于拼 `https://<IP>:8443/...` 地址） |
+| `updatedAt` | string | 状态生成时间（ISO 8601） |
+
+> 旧字段 `talker`、`listeners`、`stats.framesIn/bytesIn/framesOut/talkTotalMs` 均保留；`/api/talk/status` 与 WebSocket 的 `presence` 消息里的 `status` 结构相同。
+
+### 实时喊话 / 摄像头直播 WebSocket（`/ws/talk`）
 
 | 项 | 说明 |
 | --- | --- |
-| 地址 | `ws://<ip>:8787/ws/talk` 或 `wss://<ip>:8443/ws/talk`；参数 `role=talk\|play&name=&clientId=&token=` |
-| 鉴权 | 与接口相同：启用 PIN 后必须带 `token`（query 或 `X-Token`），否则返回 401 |
-| 音频 | 单声道 16kHz / Int16 小端、30ms（960 字节）一帧，二进制帧；服务端只转发、不落盘 |
-| 控制消息 | 文本帧 JSON：客户端 `{type:"start"\|"stop"\|"ping"}`；服务端 `{type:"welcome"}`、`{type:"presence",status}`、`{type:"error",code}`、`{type:"pong"}` |
-| 规则 | 同一时间仅一个 `talk`；同 `clientId` 重连会替换旧连接；`play` 可多个 |
-| HTTPS | 证书放 `data/certs/server.pfx`（或 `server.key`+`server.crt`），端口 `HTTPS_PORT` 默认 8443；由 `tools/make-cert.ps1` 生成 |
+| 地址 | `ws://<ip>:8787/ws/talk` 或 `wss://<ip>:8443/ws/talk`；参数 `role=talk\|play\|camera\|view&name=&clientId=&token=` |
+| 鉴权 | 启用 PIN 后必须带 `token`（query 或 `X-Token`），否则握手返回 401；**例外**：本机 `127.0.0.1`/`::1` 连 `role=play` 或 `role=view` 免 token（开机自启的接收端浏览器没有登录态） |
+| 角色 | `talk` 手机麦克风（同一时间 1 台）、`play` 电脑接收端音频（可多台）、`camera` 手机摄像头（同一时间 1 台）、`view` 电脑接收端画面（可多台） |
+| 音频 | 单声道 16kHz / Int16 小端、30ms（960 字节）一帧，二进制帧；`talk` 的二进制**只转发给 `play`**，服务端只转发、不落盘 |
+| 视频 | 手机 `MediaRecorder` 录制的 WebM（VP8 + Opus，300ms 一片），二进制帧；`camera` 的二进制**只转发给 `view`**；服务端缓存第一片（WebM 初始化段） |
+| 客户端 → 服务端 | `{type:"start"}` / `{type:"stop"}`（talk 开始/结束说话、camera 开始/结束直播）；`{type:"audio-state", ready:true\|false}`（play 上报声音是否已开启）；`{type:"name", name}`；`{type:"ping"}` |
+| 服务端 → 客户端 | `{type:"welcome", role, clientId, name, status}`（连接建立）；`{type:"presence", status}`（状态变化，`status` 同 `/api/talk/status`）；`{type:"error", code, message}`（如 `TALKER_BUSY` / `LIVE_BUSY`）；`{type:"live-init", mime, data}`（直播中途才连上的 `view` 补发 WebM 初始化段，base64）；`{type:"pong", at}` |
+| 规则 | 同一时间仅一个 `talk`、一个 `camera`，其余设备会被 `error` + 关闭；同 `clientId` 重连会替换旧连接；`play` / `view` 可多个 |
+| 心跳 | 服务端每 25s 发 ping，60s 无响应断开；发送缓冲超过 2MB 时丢弃音视频帧、保留控制消息；客户端也可发 `{type:"ping"}` 得 `pong` |
+| HTTPS | 证书放 `data/certs/server.pfx`（或 `server.key`+`server.crt`），端口 `HTTPS_PORT` 默认 8443；由 `tools/make-cert.ps1` 生成；无证书时 `httpsReady=false`，手机页面会提示改用 HTTPS |
 
 ### 作息表
 
@@ -201,6 +232,8 @@
 | GET | `/manifest.webmanifest` | PWA 清单 |
 | GET | `/sw.js` | Service Worker |
 | GET | `/icons/*` | PWA 图标 |
+| GET | `/player.html` | 电脑接收端页面：自动连接、自动开声，喊话出声 / 直播自动全屏 |
+| GET | `/camera.html` | 手机摄像头直播页：需 HTTPS 页面才能用摄像头，开了 PIN 时需先登录 |
 
 静态资源防目录穿越（拒绝 `..`），未找到返回 404。
 
@@ -285,6 +318,8 @@ curl -X POST "http://127.0.0.1:8787/api/bells/upload?name=school-song.mp3" -H "X
 | `404 NOT_FOUND` | id 不存在、路径拼错、静态文件不存在 |
 | `409 BELL_IN_USE` | 铃声仍被日程引用，先改日程再删 |
 | 上传返回 4xx | 文件超 20 MB / 格式不支持 / `name` 参数缺失（错误码以实际返回为准） |
+| WebSocket 返回 `TALKER_BUSY` / `LIVE_BUSY` | 已有另一台手机在说话 / 直播；同一时间只允许 1 台，等对方停止 |
+| 接收端连不上 `/ws/talk`（401） | 开了 PIN；本机接收端用 `127.0.0.1` 连 `play/view` 才免 token，用局域网 IP 连接需带登录 token |
 | SSE 一直连不上 | 浏览器要求带 `?token=`；反向代理需关闭响应缓冲 |
 | 播放返回 `ok` 但音箱不响 | 音箱音量/静音/被占用；或播放地址不是局域网 IP（检查服务器网卡） |
 

@@ -2,7 +2,7 @@
 
 **让学校用一套中控台管理全楼打铃。**
 
-TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱、停铃日历和日志集中管理；到点后由服务器通过局域网 DLNA 把铃声推送到各楼层的小爱音箱。电脑和 Android 手机在同一个 WiFi 下打开网页就能操作，两端实时同步，不需要装 App、不需要数据库；默认在校园局域网内使用，不依赖互联网，需要时可选开启「远程访问」，用手机流量也能打开中控台。
+TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱、停铃日历和日志集中管理；到点后由服务器通过局域网 DLNA 把铃声推送到各楼层的小爱音箱。电脑和 Android 手机在同一个 WiFi 下打开网页就能操作，两端实时同步，不需要装 App、不需要数据库；默认在校园局域网内使用，不依赖互联网，需要时可选开启「远程访问」，用手机流量也能打开中控台。另外还支持**手机实时喊话**和**手机摄像头直播**：手机当话筒/摄像头，电脑上的常驻接收端自动出声、自动全屏。
 
 > **一句话理解**：一台 Windows 电脑当「大脑」，手机当「遥控器」，小爱音箱当「喇叭」，路由器把它们连在一起。
 
@@ -16,7 +16,8 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | 🧩 按节次生成整份作息 | 按起床、早读、上午/下午节数、每节时长、课间、大课间、午休、课外活动、放学、晚自习、熄灯等参数，一键生成一整天的完整作息；实时预览 + 警告提示，可「追加」或「替换」，参数会记住供下次使用。默认参数生成 29 个时间点、0 条提示（即本校现行作息），见 [docs/timetable.md](docs/timetable.md) |
 | 🕑 正式铃 | 每条「上课」日程响后，自动再响一次独立音效的「正式铃」（默认 2 分钟后，可设 1–15 分钟）；可换铃声、设音量，作息表无需手动添加，也可**按日程单独开关/换铃/改延后**（如只有上午几节课响）；与其它日程撞时间/超出当天会自动跳过并提示，见 [docs/timetable.md](docs/timetable.md) |
 | 🎚️ 快捷调节 | 顶栏常驻音量面板（全局音量 + 快捷档位 + 全局静音 + 各音箱音量），任何页面随手可调；试听按该日程/全局音量播放 |
-| 🎙️ 实时喊话 | 手机当麦克风、电脑当喇叭：同一 WiFi 内实时传声（延迟约 0.1–0.4 秒），适合临时通知、广播找人；走服务器电脑声卡，不经过小爱音箱，需要 HTTPS（自动生成证书），见 [docs/phone-talk.md](docs/phone-talk.md) |
+| 🎙️ 实时喊话 | 手机当麦克风、电脑当喇叭：同一 WiFi 内实时传声（延迟约 0.1–0.4 秒），适合临时通知、广播找人；走服务器电脑声卡，不经过小爱音箱。电脑上装一次「接收端」开机自启后自动出声，**不用每次点开小窗**；需要 HTTPS（自动生成证书），见 [docs/phone-talk.md](docs/phone-talk.md) |
+| 📹 摄像头直播 | 手机当摄像头 + 话筒，实时画面和声音传到接音箱的电脑：手机打开 `/camera.html` 开播，电脑接收端**自动全屏播放**、停止后自动收起；可切前后摄像头、选画质（流畅 360p / 标准 480p / 高清 720p）、开关声音；不录像、不落盘，延迟约 0.5–2 秒，同一时间 1 台手机直播，见 [docs/live.md](docs/live.md) |
 | 🔔 铃声库 | 自带内置铃声（上课铃、下课铃、预备铃等），也可上传自己的 mp3 / wav / m4a / ogg / flac（≤ 20 MB）；每张卡片有「**适用于**」——勾选哪些日程用这个铃声，一次批量换好，不用逐条改 |
 | 📢 多音箱管理 | 自动发现局域网内支持 DLNA 的小爱音箱，手动填 IP 也能添加；每个音箱可单独启用、调音量、测试播放 |
 | 🗓️ 停铃日（日历） | **默认每天都会响铃（含周末）**；把节假日、考试占用等日期设为「停铃日」，那天完全不响，第二天自动恢复。日历页支持一键停今天/明天、月历点选、停铃日列表逐个恢复 |
@@ -62,11 +63,11 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 
 ![铃声库「适用于」](docs/images/bells-apply.png)
 
-实时喊话：手机当话筒，电脑当喇叭（电脑上开一个播放端小窗口即可）。
+实时喊话与摄像头直播：手机当话筒 / 摄像头，电脑上的**接收端常驻**——喊话自动出声、直播自动全屏，不用每次点开小窗。
 
-| 喊话页 | 电脑播放端 |
-| --- | --- |
-| ![喊话页](docs/images/talk.png) | ![电脑播放端](docs/images/player.png) |
+| 喊话页 | 电脑接收端 | 手机摄像头直播 |
+| --- | --- | --- |
+| ![喊话页](docs/images/talk.png) | ![电脑接收端](docs/images/player.png) | ![手机摄像头直播](docs/images/camera.png) |
 
 手机端（Android 浏览器，可添加到主屏幕）：
 
@@ -123,6 +124,8 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 
 > **提示**：如果第一次只想确认流程，可在「设置」里打开 **模拟模式**（`dryRun`），这样到点只记日志、不真正发声，适合先跑一遍验证作息表。
 
+> **想用手机喊话 / 摄像头直播？** 先在电脑上双击 **`tools\receiver-autostart.bat`** 装一次「电脑接收端」开机自启（Chrome/Edge 全屏窗口，启动后自动最小化），之后手机用 `https://<电脑IP>:8443` 打开喊话页或直播页：喊话自动出声，直播自动全屏。详见 [docs/phone-talk.md](docs/phone-talk.md)、[docs/live.md](docs/live.md)。
+
 ---
 
 ## 四、Windows 与 Android 使用入口
@@ -132,6 +135,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 - **启动**：双击 `start-windows.bat`（等价于命令行 `node src/server.js`）；或双击 `TimeMane.exe`（单文件版，内置运行时，见 [docs/exe.md](docs/exe.md)）。
 - **访问**：<http://127.0.0.1:8787>；同一 WiFi 的其他电脑/手机用 **<http://timemane.local>**（默认同时监听 80 端口，免写端口号）。
 - **保持运行**：电脑不能休眠 / 关机；建议设置开机自启，见 [docs/windows-deploy.md](docs/windows-deploy.md)。
+- **手机喊话 / 摄像头直播（可选）**：双击 `tools\receiver-autostart.bat` 装一次「电脑接收端」开机自启；手机用 `https://<电脑IP>:8443` 打开「喊话」页或直播页（`/camera.html`）。接收端常驻后台，喊话自动出声、直播自动全屏，见 [docs/phone-talk.md](docs/phone-talk.md)、[docs/live.md](docs/live.md)。
 - **防火墙**：首次启动时允许 Node.js 通过防火墙；否则手机和小爱音箱都连不上，见 [docs/windows-deploy.md](docs/windows-deploy.md) 的防火墙章节。
 
 ### Android（随身中控台 / PWA）
@@ -160,21 +164,21 @@ timemane/
 │  ├─ secret.txt              鉴权用的随机密钥（不要外泄）
 │  └─ bells/uploads/          上传的铃声文件
 ├─ examples/state.sample.json 状态样例（开发/测试用）
-├─ public/                    中控台网页（HTML/CSS/JS、PWA 图标）
+├─ public/                    中控台网页（HTML/CSS/JS、PWA 图标）；含电脑接收端 player.html、手机摄像头直播 camera.html
 ├─ src/
 │  ├─ server.js               服务器入口
 │  ├─ api.js                  全部 HTTP 接口与打铃调度循环
 │  ├─ store.js                状态读写（原子写入）
 │  ├─ auth.js / sse.js / presence.js / net.js
 │  ├─ mdns.js                 内置 mDNS：把 timemane.local 指向本机（可选，默认开启）
-│  ├─ ws.js / talk.js         实时喊话：零依赖 WebSocket 服务端 + 音频中继
+│  ├─ ws.js / talk.js         实时喊话与摄像头直播：零依赖 WebSocket 服务端 + 音视频中继（4 种角色）
 │  ├─ tunnel.js               可选：远程访问（Cloudflare Tunnel 进程与配置管理，配置存 data/tunnel.json）
 │  ├─ core/                   纯逻辑：状态模型、日程计算、铃声目录、作息生成与校验（timetable.js）
 │  ├─ ai/                     可选：AI 调整课表（service.js 编排 / operations.js 操作与预览 / local-parser.js 本地规则）
 │  ├─ player/                 播放编排、SSDP 发现、DLNA、本机播放
 │  └─ xiaomi/                 可选：小爱云端语音播报（云接口签名、TTS 编排）
 ├─ test/                      node:test 单元/集成测试
-├─ tools/                     构建/运维工具：铃声/图标构建、冒烟测试、截图、小米账号导入、HTTPS 证书、开机自启（autostart.bat）、电脑体检（doctor.bat）、关睡眠（fix-sleep.bat）、夜间免打扰（night-mode.bat：晚上休眠/早晨唤醒）、单文件 EXE 打包（build-exe.ps1 + launcher/）
+├─ tools/                     构建/运维工具：铃声/图标构建、冒烟测试、截图、小米账号导入、HTTPS 证书、开机自启（autostart.bat）、电脑接收端（receiver-autostart/start/stop/autostart-remove.bat + receiver.ps1）、电脑体检（doctor.bat）、关睡眠（fix-sleep.bat）、夜间免打扰（night-mode.bat：晚上休眠/早晨唤醒）、单文件 EXE 打包（build-exe.ps1 + launcher/）
 └─ docs/                      细分文档
    ├─ usage.md                使用手册：首次配置、日常操作、场景速查
    ├─ timetable.md            作息表进阶：正式铃、按节次生成整份作息、校验
@@ -184,7 +188,8 @@ timemane/
    ├─ exe.md                  单文件 EXE：使用、参数、数据位置、构建；为什么没有 APK（PWA 说明）
    ├─ xiaoai-dlna.md          小爱音箱 DLNA 原理、型号、排查
    ├─ xiaomi-tts.md           不支持 DLNA 时的云端语音播报（可选）
-   ├─ phone-talk.md           手机实时喊话：证书、播放端、使用与排错
+   ├─ phone-talk.md           手机实时喊话：HTTPS 证书、常驻接收端、使用与排错
+   ├─ live.md                 摄像头直播 + 电脑常驻接收端：原理、开机自启、开播、画质/流量、排错
    ├─ android.md              Android / PWA / Termux
    ├─ windows-deploy.md       Windows 安装、防火墙、自启、改端口
    ├─ faq.md                  常见问题
@@ -202,6 +207,7 @@ timemane/
 - **建议设置 PIN**：中控台「设置」→「访问安全（PIN）」设置 4–8 位数字。设置后打开中控台就要输入 PIN，手机重开也需要重新输入；忘记 PIN 的处理见 [faq.md 第 8 节](docs/faq.md)。
 - **数据只在本机**：没有云端、没有第三方依赖；`data/secret.txt` 是鉴权密钥，**不要发给别人**，也不要提交到代码仓库（`.gitignore` 已忽略 `data/`）。
 - **日志不含 PIN**：日志用于排错，不会打印 PIN 或密钥。
+- **喊话与直播不保存**：手机麦克风/摄像头的音视频只在内存里转发到电脑接收端，不落盘、不写文件；日志只记录「开始/结束喊话（直播）」。同一时间只允许 1 台手机说话、1 台手机直播。
 
 ### 备份与恢复
 
@@ -225,8 +231,9 @@ timemane/
 | [docs/pc-only.md](docs/pc-only.md) | 小爱不能联动 / 只用电脑打铃 | 方案对比、音箱接线、防睡眠、开机自启与自动登录、夜间免打扰（自动休眠+唤醒）、`tools\doctor.bat` 体检、失效排查 |
 | [docs/exe.md](docs/exe.md) | 不想装 Node / 想给别的电脑部署 | 单文件 `TimeMane.exe`：双击即用、`--stop/--status/--doctor/--autostart` 命令、首次导入配置、数据位置、自己构建；为什么没有 APK、手机用 PWA |
 | [docs/xiaomi-tts.md](docs/xiaomi-tts.md) | 小爱不支持 DLNA 的老师 | 云端语音播报的账号准备、启用步骤、限制与排错 |
-| [docs/phone-talk.md](docs/phone-talk.md) | 想用手机喊话的老师 | 实时喊话原理、HTTPS 证书生成、播放端、使用步骤与排错 |
-| [docs/windows-deploy.md](docs/windows-deploy.md) | 电教/总务老师 | Node 安装、双击启动、防火墙（TCP 8787 / SSDP UDP 1900）、固定 IP、开机自启、数据目录、改端口 |
+| [docs/phone-talk.md](docs/phone-talk.md) | 想用手机喊话的老师 | 实时喊话原理、HTTPS 证书生成、常驻接收端（开机自启/停止/卸载）、使用步骤与排错 |
+| [docs/live.md](docs/live.md) | 想用手机当摄像头 / 装电脑接收端的老师 | 摄像头直播原理、电脑接收端开机自启、手机开播、画质/流量/延迟、全屏与停止、常见问题 |
+| [docs/windows-deploy.md](docs/windows-deploy.md) | 电教/总务老师 | Node 安装、双击启动、防火墙（TCP 8787 / 8443、SSDP UDP 1900）、固定 IP、开机自启、数据目录、改端口 |
 | [docs/android.md](docs/android.md) | 手机使用者 | 浏览器访问、添加到主屏幕、PWA 能力边界、Termux 运行服务器、常见问题 |
 | [docs/xiaoai-dlna.md](docs/xiaoai-dlna.md) | 管音箱的老师 | DLNA 原理、开启步骤、支持型号表、发现失败排查、不支持 DLNA 的替代方案 |
 | [docs/faq.md](docs/faq.md) | 所有人 | 无声音、找不到音箱、倒计时不动、补播、静音/模拟、上传格式、备份、忘记 PIN、日志解读、端口占用 |
@@ -257,17 +264,18 @@ timemane/
 | 启动报「端口被占用」 | [faq.md 第 10 节](docs/faq.md) |
 | 换端口 / 改了端口后手机打不开 | [windows-deploy.md · 修改端口](docs/windows-deploy.md) |
 | 想用 timemane.local 这种好记地址 / 打不开 | [faq.md 第 13 节](docs/faq.md) |
-| 想用手机喊话（电脑出声） | 先运行 `tools\make-cert.bat` 生成 HTTPS 证书并重启，详见 [phone-talk.md](docs/phone-talk.md) |
+| 想用手机喊话（电脑出声） | 先运行 `tools\make-cert.bat` 生成 HTTPS 证书并重启，再双击 `tools\receiver-autostart.bat` 装电脑接收端自启，详见 [phone-talk.md](docs/phone-talk.md) |
+| 想用手机摄像头看现场 / 电脑接收端没声音 | 见 [live.md](docs/live.md) 和 [faq.md 第 22 节](docs/faq.md)；喊话没声音看 [faq.md 第 14 节](docs/faq.md) |
 
 ---
 
 ## 九、维护者信息
 
-- 运行时：Node.js ≥ 20（零第三方运行时依赖，不需要 `npm install`）。
+- **版本**：**v1.12.0**；运行时：Node.js ≥ 20（零第三方运行时依赖，不需要 `npm install`）。
 - 启动：`node src/server.js`（默认 `0.0.0.0:8787`，`DATA_DIR=./data`）。
-- 实时喊话：内置零依赖 WebSocket（`src/ws.js`），手机走 HTTPS `8443`（证书用 `tools/make-cert.bat` 生成到 `data/certs/`）；`HTTPS_PORT=0` 可关闭 HTTPS 监听。
+- 实时喊话 / 摄像头直播：内置零依赖 WebSocket（`src/ws.js` + `src/talk.js`），4 种角色 `talk/play/camera/view`；手机走 HTTPS `8443`（证书用 `tools/make-cert.bat` 生成到 `data/certs/`）；`HTTPS_PORT=0` 可关闭 HTTPS 监听；电脑接收端由 `tools/receiver-autostart.bat` 装成开机自启（`receiver.ps1` 负责启动与守护，`receiver-window.ps1` 负责直播时恢复/最小化窗口）。
 - 好记地址：启动时内置 mDNS 广播 `timemane.local`，并额外尝试监听 80 端口；`MDNS=0` 关闭广播，`MDNS_NAME=bell` 改名，`EXTRA_PORTS=0` 关闭 80 别名。
-- 测试：`npm test`（即 `node --test`，自动发现 `test/` 下的测试文件）。
+- 测试：`npm test`（即 `node --test`）**181 项全部通过**（自动发现 `test/` 下的测试文件）。
 - 健康检查：`http://127.0.0.1:8787/api/health`。
 - 接口与数据模型以 [CONTRACT.md](CONTRACT.md) 为准；接口简表见 [docs/api.md](docs/api.md)。
 - 开发/调试：`npm run dev`（`node --watch src/server.js`，改代码自动重启）。

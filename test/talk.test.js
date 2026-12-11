@@ -215,6 +215,14 @@ test('喊话：启用 PIN 后未授权连接被拒绝，带 token 可连接', as
   });
   assert.equal(unauthorized, 401);
 
+  // 本机回环地址的接收端（play/view）免 token：开机自启的接收端浏览器没有登录态
+  const localPlay = await connectTalk('role=play&name=local&clientId=loopback-play');
+  await waitFor(() => localPlay.messages.some((m) => m.type === 'welcome'));
+  localPlay.ws.close();
+  const localView = await connectTalk('role=view&name=local&clientId=loopback-view');
+  await waitFor(() => localView.messages.some((m) => m.type === 'welcome'));
+  localView.ws.close();
+
   // 登录拿 token 后可正常连接
   const login = await fetch(`${baseUrl}/api/login`, {
     method: 'POST',
@@ -235,4 +243,96 @@ test('喊话：启用 PIN 后未授权连接被拒绝，带 token 可连接', as
     body: JSON.stringify({ pin: '', currentPin: '2468' }),
   });
   assert.equal(reset.status, 200);
+});
+
+test('摄像头直播：view 收到 WebM 分片，中途加入补发初始化段', async () => {
+  const view1 = await connectTalk('role=view&name=view1&clientId=v1');
+  await waitFor(() => view1.messages.some((m) => m.type === 'welcome'));
+  const camera = await connectTalk('role=camera&name=%E6%89%8B%E6%9C%BA%E6%91%84%E5%83%8F%E5%A4%B4&clientId=cam1');
+  await waitFor(() => camera.messages.some((m) => m.type === 'welcome'));
+
+  // 接收端能看到摄像头在线
+  await waitFor(() => view1.messages.some((m) => m.type === 'presence' && m.status.cameraOnline));
+
+  camera.ws.send(JSON.stringify({ type: 'start', mime: 'video/webm;codecs=vp8,opus', width: 640, height: 360 }));
+  await waitFor(() => view1.messages.some(
+    (m) => m.type === 'presence' && m.status.live?.mime === 'video/webm;codecs=vp8,opus',
+  ));
+
+  const init = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]);
+  const chunk2 = Buffer.from([0x1f, 0x43, 0xb6, 0x75, 5, 6, 7, 8]);
+  camera.ws.send(init);
+  camera.ws.send(chunk2);
+  await waitFor(() => view1.binaries.length >= 2);
+  assert.deepEqual(view1.binaries[0], init);
+  assert.deepEqual(view1.binaries[1], chunk2);
+
+  // 直播中途才加入的接收端：先收 live-init（第一片，含解码初始化段），再收后续帧
+  const view2 = await connectTalk('role=view&name=view2&clientId=v2');
+  const initMessage = await waitFor(() => view2.messages.find((m) => m.type === 'live-init'));
+  assert.equal(initMessage.mime, 'video/webm;codecs=vp8,opus');
+  assert.deepEqual(Buffer.from(initMessage.data, 'base64'), init);
+
+  const chunk3 = Buffer.from([0x1f, 0x43, 0xb6, 0x75, 9, 9, 9]);
+  camera.ws.send(chunk3);
+  await waitFor(() => view2.binaries.some((buffer) => buffer.equals(chunk3)));
+
+  const status = await getStatus();
+  assert.equal(status.live?.mime, 'video/webm;codecs=vp8,opus');
+  assert.ok(status.viewers >= 2);
+  assert.ok(status.stats.liveFramesIn >= 3);
+
+  // 结束直播 → 接收端看到 live 变回 null
+  camera.ws.send(JSON.stringify({ type: 'stop' }));
+  await waitFor(() => view1.messages.some((m) => m.type === 'presence' && m.status.live === null));
+
+  camera.ws.close();
+  view1.ws.close();
+  view2.ws.close();
+  await sleep(150);
+  const finalStatus = await getStatus();
+  assert.equal(finalStatus.live, null);
+  assert.equal(finalStatus.cameraOnline, false);
+});
+
+test('摄像头直播：同一时间只允许一台设备直播', async () => {
+  const first = await connectTalk('role=camera&name=first&clientId=cam-a');
+  await waitFor(() => first.messages.some((m) => m.type === 'welcome'));
+
+  const second = await connectTalk('role=camera&name=second&clientId=cam-b');
+  const busy = await waitFor(() => second.messages.find((m) => m.type === 'error'));
+  assert.equal(busy.code, 'LIVE_BUSY');
+
+  second.ws.close();
+  await sleep(120);
+  // 第一台仍可正常开始/停止直播
+  first.ws.send(JSON.stringify({ type: 'start', mime: 'video/webm', width: 320, height: 240 }));
+  await waitFor(() => first.messages.some((m) => m.type === 'presence' && m.status.live));
+  first.ws.send(JSON.stringify({ type: 'stop' }));
+  await waitFor(() => first.messages.some((m) => m.type === 'presence' && m.status.live === null));
+  first.ws.close();
+  await sleep(120);
+});
+
+test('接收端：声音是否已开启会同步到状态接口', async () => {
+  const play = await connectTalk('role=play&name=receiver&clientId=rx-audio');
+  await waitFor(() => play.messages.some((m) => m.type === 'welcome'));
+
+  play.ws.send(JSON.stringify({ type: 'audio-state', ready: true }));
+  let status = await getStatus();
+  for (let i = 0; i < 40 && status.listenersReady < 1; i += 1) {
+    await sleep(50);
+    status = await getStatus();
+  }
+  assert.ok(status.listenersReady >= 1);
+
+  play.ws.send(JSON.stringify({ type: 'audio-state', ready: false }));
+  for (let i = 0; i < 40; i += 1) {
+    await sleep(50);
+    status = await getStatus();
+    if (status.listenersReady === 0) break;
+  }
+  assert.equal(status.listenersReady, 0);
+  play.ws.close();
+  await sleep(120);
 });

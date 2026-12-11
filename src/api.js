@@ -820,6 +820,9 @@ export function createApi({
       version: serverInfo.version || '1.0.0',
       uptimeMs: Math.max(0, Date.now() - startedAtMs),
       time: new Date().toISOString(),
+      // 手机摄像头/麦克风需要 HTTPS：给独立页面（camera.html）拼地址用
+      httpsReady: serverInfo.httpsReady === true,
+      httpsPort: Number(serverInfo.httpsPort) || 0,
     });
   }
 

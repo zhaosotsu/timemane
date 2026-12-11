@@ -38,6 +38,7 @@ const PATHS = {
   mute: '<path d="M4 9.4h3l4.2-3.6v12.4L7 14.6H4z"/><path d="M15.4 9.6l4.6 4.8M20 9.6l-4.6 4.8"/>',
   mic: '<rect x="9" y="2.8" width="6" height="11.2" rx="3"/><path d="M5.4 11.2a6.6 6.6 0 0 0 13.2 0"/><path d="M12 17.8v3.4"/><path d="M8.6 21.2h6.8"/>',
   broadcast: '<circle cx="12" cy="12" r="2.2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14"/>',
+  camera: '<rect x="3.2" y="6.4" width="12.6" height="11.2" rx="2.4"/><path d="M15.8 11l4.6-2.8v7.6L15.8 13z"/>',
   sound: '<path d="M4 9.4h3l4.2-3.6v12.4L7 14.6H4z"/><path d="M15.2 8.6a4.8 4.8 0 0 1 0 6.8"/>',
   clock: '<circle cx="12" cy="12" r="8.8"/><path d="M12 7v5.2l3.4 2"/>',
   timer: '<path d="M9.6 2.8h4.8"/><circle cx="12" cy="13.6" r="7.2"/><path d="M12 9.4v4.4l3 1.8"/>',

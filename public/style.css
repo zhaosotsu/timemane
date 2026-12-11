@@ -4186,6 +4186,9 @@ input[type="number"].input {
   flex-direction: column;
   gap: 12px;
 }
+.talk-card-wide {
+  grid-column: 1 / -1;
+}
 .talk-warn {
   display: flex;
   align-items: flex-start;

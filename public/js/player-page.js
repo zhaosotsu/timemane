@@ -1,25 +1,32 @@
 /**
- * 电脑播放端页面：接收手机麦克风音频并用本机声卡播放
- * 独立小窗口运行（由「喊话」页打开），关掉窗口即停止接收。
+ * 电脑接收端页面
+ * - 打开即自动连接服务器并自动开声（被浏览器自动播放策略拦住时给一次点击引导）
+ * - 手机喊话：直接从本机扬声器播放
+ * - 手机摄像头直播：自动全屏播放画面 + 声音
+ * - 常驻运行：由 tools/receiver-autostart.bat 装成开机自启，窗口可最小化
  */
-import { TalkSocket, createPlayer, playTestTone } from './talk-client.js';
-import { getClientId } from './presence.js';
+import { createReceiver } from './receiver.js';
+import { playTestTone } from './talk-client.js';
 
-const VOLUME_KEY = 'timemane-talk-volume';
-const BAR_COUNT = 20;
+const params = new URLSearchParams(location.search);
+const AUTO_START = params.get('auto') !== '0';
+const BAR_COUNT = 18;
 
 const els = {
   connDot: document.getElementById('conn-dot'),
   connText: document.getElementById('conn-text'),
   nowText: document.getElementById('now-text'),
   level: document.getElementById('level'),
-  toggle: document.getElementById('toggle-btn'),
+  liveLine: document.getElementById('live-line'),
+  rxText: document.getElementById('rx-text'),
+  lockBanner: document.getElementById('lock-banner'),
+  unlockBtn: document.getElementById('unlock-btn'),
+  testBtn: document.getElementById('test-btn'),
+  fsBtn: document.getElementById('fs-btn'),
   volume: document.getElementById('volume'),
   volumeLabel: document.getElementById('volume-label'),
+  hint: document.getElementById('hint'),
   err: document.getElementById('err-text'),
-  rxText: document.getElementById('rx-text'),
-  testBtn: document.getElementById('test-tone-btn'),
-  testHint: document.getElementById('test-hint'),
 };
 
 const bars = [];
@@ -29,12 +36,11 @@ for (let i = 0; i < BAR_COUNT; i += 1) {
   bars.push(bar);
 }
 
-let socket = null;
-let started = false;
-let lastPresence = null;
-let levelRaf = 0;
+let receiver = null;
 let displayedLevel = 0;
 let targetLevel = 0;
+let levelRaf = 0;
+let errorTimer = 0;
 
 function paintLevel() {
   const lit = Math.round(displayedLevel * BAR_COUNT);
@@ -53,163 +59,124 @@ function levelTick() {
   levelRaf = requestAnimationFrame(levelTick);
 }
 
-function setConnection(ok, text, tone = '') {
-  els.connDot.classList.toggle('ok', ok);
-  els.connDot.classList.toggle('warn', !ok && Boolean(tone));
+function showError(message) {
+  if (!message) return;
+  els.err.hidden = false;
+  els.err.textContent = message;
+  if (errorTimer) clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => {
+    els.err.hidden = true;
+    els.err.textContent = '';
+  }, 8000);
+}
+
+function setConnection(tone, text) {
+  els.connDot.classList.toggle('ok', tone === 'ok');
+  els.connDot.classList.toggle('live', tone === 'live');
+  els.connDot.classList.toggle('warn', tone === 'warn');
   els.connText.textContent = text;
 }
 
-function showError(message) {
-  els.err.hidden = !message;
-  els.err.textContent = message || '';
-}
+function paint() {
+  if (!receiver) return;
+  const state = receiver.state();
+  const speaking = Boolean(state.talker?.speaking);
+  const livePlaying = Boolean(state.livePlaying);
 
-function renderNow() {
-  const talker = lastPresence?.talker;
-  if (!started) {
-    els.nowText.textContent = talker?.speaking
-      ? `手机正在说话（${talker.name}）— 点下方按钮开始接收`
-      : '等待手机开始说话';
-    return;
-  }
-  if (talker?.speaking) {
-    els.nowText.textContent = `正在接收：${talker.name}`;
-    els.connDot.classList.add('live');
-    els.connDot.classList.remove('ok');
+  setConnection(
+    livePlaying || speaking ? 'live' : (state.playConnected ? 'ok' : 'warn'),
+    state.playConnected ? '已连接服务器' : '正在连接服务器…',
+  );
+
+  if (livePlaying) {
+    els.nowText.textContent = `正在播放摄像头直播${state.live?.name ? `：${state.live.name}` : ''}`;
+  } else if (speaking) {
+    els.nowText.textContent = `正在接收：${state.talker?.name || '手机麦克风'}`;
+  } else if (state.playConnected) {
+    els.nowText.textContent = '已就绪，等待手机说话';
   } else {
-    els.nowText.textContent = talker ? `${talker.name} 已连接，等待开口` : '已就绪，等待手机说话';
-    els.connDot.classList.remove('live');
-    els.connDot.classList.add('ok');
+    els.nowText.textContent = '正在连接服务器…';
   }
-}
 
-function applyVolume(value) {
-  const volume = Math.max(0, Math.min(100, Math.round(Number(value))));
-  els.volume.value = String(volume);
+  if (livePlaying) {
+    els.liveLine.textContent = '摄像头直播：正在全屏播放';
+  } else if (state.live) {
+    els.liveLine.textContent = '摄像头直播：正在连接画面…';
+  } else if (state.cameraOnline) {
+    els.liveLine.textContent = '摄像头直播：手机已连接（未开播）';
+  } else {
+    els.liveLine.textContent = '摄像头直播：未开始';
+  }
+
+  els.rxText.textContent = `已接收 ${state.talkFrames ?? 0} 帧 · 接收端 ${state.listeners ?? 0} 台`;
+  els.lockBanner.hidden = Boolean(state.audioReady);
+  els.level.classList.toggle('is-live', livePlaying || speaking);
+
+  const volume = receiver.getVolume();
+  if (String(els.volume.value) !== String(volume)) els.volume.value = String(volume);
   els.volumeLabel.textContent = `${volume}%`;
-  player.setVolume(volume / 100);
-  try {
-    localStorage.setItem(VOLUME_KEY, String(volume));
-  } catch {
-    /* 忽略存储异常 */
-  }
 }
 
-const player = createPlayer({
-  onLevel: (peak) => {
-    targetLevel = Math.max(targetLevel, peak);
+receiver = createReceiver({
+  autoStart: AUTO_START,
+  onStatus: () => paint(),
+  onState: () => paint(),
+  onLevel: (level) => {
+    targetLevel = Math.max(targetLevel, level);
   },
-  onState: (state) => {
-    started = state === 'running';
-    els.toggle.textContent = started ? '停止接收' : '开始接收声音';
-    els.toggle.classList.toggle('btn-danger', started);
-    els.toggle.classList.toggle('btn-primary', !started);
-    renderNow();
-  },
+  onError: (message) => showError(message),
 });
 
-// 诊断：已接收帧数（显示在窗口底部，方便判断是「没收到音频」还是「收到了但电脑没出声」）
-let dataFrames = 0;
-let dataBytes = 0;
-window.__tmPlayerDebug = () => ({
-  started,
-  connected: Boolean(socket?.connected),
-  dataFrames,
-  dataBytes,
-  ...player.debug,
-});
-setInterval(() => {
-  if (!els.rxText) return;
-  const info = player.debug;
-  els.rxText.textContent = started
-    ? `已接收 ${dataFrames} 帧 · 音频输出 ${info.contextState}（${info.sampleRate}Hz）`
-    : `未开始接收 · 音频输出 ${info.contextState}`;
-}, 1000);
+/* ------------------------------------------------------------------ 交互 */
 
-function ensureSocket() {
-  if (socket) return;
-  socket = new TalkSocket({
-    role: 'play',
-    name: '电脑播放端',
-    clientId: getClientId(),
-    onOpen: () => {
-      setConnection(true, '已连接服务器');
-      showError('');
-    },
-    onStatus: (status) => {
-      lastPresence = status;
-      setConnection(true, `已连接服务器 · 播放端 ${status.listeners} 台`);
-      renderNow();
-    },
-    onError: (message) => {
-      showError(message);
-    },
-    onAudio: (buffer) => {
-      dataFrames += 1;
-      dataBytes += buffer?.byteLength || 0;
-      player.push(buffer);
-    },
-    onClose: () => {
-      setConnection(false, '连接断开，正在重连…', 'warn');
-      renderNow();
-    },
-  });
-  socket.connect();
-}
-
-els.toggle.addEventListener('click', async () => {
-  if (!started) {
-    try {
-      ensureSocket();
-      await player.start();
-      try {
-        await navigator.wakeLock?.request('screen');
-      } catch {
-        /* 忽略唤醒锁失败 */
-      }
-      showError('');
-      els.volume.focus?.();
-    } catch (error) {
-      showError(error?.message || '无法开始播放');
-    }
+els.unlockBtn?.addEventListener('click', async () => {
+  const ok = await receiver.unlock();
+  if (ok) {
+    els.lockBanner.hidden = true;
+    els.hint.textContent = '声音已开启：之后手机喊话和摄像头直播都会自动播放。窗口可以最小化，不要关闭。';
   } else {
-    player.stop();
+    showError('仍然无法自动播放：请检查浏览器是否把本站设为静音，或换用 Chrome / Edge 打开接收端。');
   }
+  paint();
 });
 
-els.volume.addEventListener('input', () => {
-  applyVolume(els.volume.value);
-});
-
-// 测试电脑发声：用来区分「音频没到播放端」还是「电脑/功放没出声」
 els.testBtn?.addEventListener('click', async () => {
   try {
     await playTestTone({ durationMs: 900, volume: 0.28 });
-    els.testHint.hidden = false;
-    els.testHint.textContent = '已播放测试音：听到「叮」说明电脑声卡和音量正常；听不到请检查系统音量、输出设备、功放电源。';
+    els.hint.textContent = '已播放测试音：听到「叮」说明电脑声卡和音量正常；听不到请检查系统音量、输出设备、功放电源。';
   } catch (error) {
-    els.testHint.hidden = false;
-    els.testHint.textContent = `测试音播放失败：${error?.message || error}`;
+    showError(`测试音播放失败：${error?.message || error}`);
   }
 });
 
-let savedVolume = 100;
-try {
-  savedVolume = Number(localStorage.getItem(VOLUME_KEY) ?? 100);
-} catch {
-  savedVolume = 100;
-}
-if (!Number.isFinite(savedVolume)) savedVolume = 100;
-applyVolume(savedVolume);
+els.fsBtn?.addEventListener('click', async () => {
+  const ok = await receiver.requestFullscreen();
+  if (!ok) showError('当前浏览器不允许进入全屏：请按 F11，或把接收端窗口最大化。');
+});
 
-ensureSocket();
+els.volume?.addEventListener('input', () => {
+  receiver.setVolume(Number(els.volume.value));
+  paint();
+});
+
+/* -------------------------------------------------------------- 诊断钩子 */
+
+window.__tmReceiverState = () => receiver.debug();
+window.__tmReceiverUnlock = () => receiver.unlock();
+window.__tmReceiverLive = () => receiver.state().live;
+
+/* -------------------------------------------------------------- 启动/清理 */
+
+setConnection('warn', '正在连接服务器…');
+paint();
 levelTick();
+
 window.addEventListener('pagehide', () => {
   cancelAnimationFrame(levelRaf);
+  if (errorTimer) clearTimeout(errorTimer);
   try {
-    player.stop();
+    receiver?.destroy();
   } catch {
     /* 忽略 */
   }
-  socket?.close();
 });

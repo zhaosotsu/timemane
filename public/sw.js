@@ -5,7 +5,7 @@
  * - 静态资源网络优先，失败回退缓存；版本号变更时清理旧缓存
  */
 
-const VERSION = '1.11.1';
+const VERSION = '1.12.0';
 const SHELL_CACHE = `tm-shell-v${VERSION}`;
 const PAGE_CACHE = `tm-page-v${VERSION}`;
 
@@ -13,6 +13,7 @@ const SHELL_ASSETS = [
   '/',
   '/index.html',
   '/player.html',
+  '/camera.html',
   '/style.css',
   '/app.js',
   '/manifest.webmanifest',
@@ -25,7 +26,9 @@ const SHELL_ASSETS = [
   '/js/ui.js',
   '/js/audio.js',
   '/js/talk-client.js',
+  '/js/receiver.js',
   '/js/player-page.js',
+  '/js/camera-page.js',
   '/js/presence.js',
   '/js/sse.js',
   '/js/login.js',

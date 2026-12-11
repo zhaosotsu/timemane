@@ -25,7 +25,7 @@ TimeMane 是部署在学校局域网内的「打铃中控台」：
 | 语言 | 所有界面文案、日志、文档使用简体中文（代码标识符用英文） |
 | 时间 | 服务器本地时区（Asia/Shanghai）为唯一权威时间；客户端用服务器时间偏移校准倒计时 |
 | 安全 | 默认仅局域网使用；可选「远程访问」（Cloudflare Tunnel，必须先启用 PIN、手动开启、不随服务器自动启动）；PIN 保护写操作；静态文件与音频接口防目录穿越；日志不打印 PIN/密钥/隧道 token |
-| 实时喊话 | WebSocket 同样零依赖（`src/ws.js` 自行实现 RFC6455 握手/帧/心跳，不允许引第三方库）；手机麦克风要求安全上下文，故可选启用 HTTPS（自签名证书放 `data/certs/`，默认端口 8443），HTTP 端口保持兼容 |
+| 实时喊话 / 摄像头直播 | WebSocket 同样零依赖（`src/ws.js` 自行实现 RFC6455 握手/帧/心跳，不允许引第三方库）；手机麦克风与摄像头要求安全上下文，故可选启用 HTTPS（自签名证书放 `data/certs/`，默认端口 8443），HTTP 端口保持兼容；同一时间仅 1 台设备说话、1 台设备直播 |
 | 远程访问（可选） | 内置 cloudflared 管理：仅手动启动、不随机启动；配置存 `data/tunnel.json`（0600，含 token，不进入 state/备份，接口只返回 `hasToken`）；`logTail` 中 token 打码为 `***`；回源固定 `127.0.0.1:<服务器端口>`；无 PIN 时拒绝启动（`PIN_REQUIRED`） |
 | 数据 | 全部状态持久化到 `data/state.json`（原子写入：临时文件 + rename），上传音频存 `data/bells/uploads/` |
 
@@ -57,6 +57,8 @@ timemane/
 │  ├─ net.js                 [backend] 局域网 IP、HTTP 请求工具、内网判断
 │  ├─ mdns.js                [backend] 内置 mDNS 本地域名广播（timemane.local，UDP 5353）
 │  ├─ tunnel.js              [backend] 可选：远程访问（Cloudflare Tunnel 进程/配置/状态管理，配置 data/tunnel.json）
+│  ├─ ws.js                  [backend] 零依赖 WebSocket 服务端（RFC6455 握手/帧/心跳）
+│  ├─ talk.js                [backend] 实时喊话与摄像头直播中继：4 角色 talk/play/camera/view、状态统计、live-init 补发
 │  ├─ player/
 │  │  ├─ index.js            [backend] 播放编排：目标解析/并发/兜底/日志/playing 状态
 │  │  ├─ ssdp.js             [backend] SSDP 发现 DLNA MediaRenderer
@@ -69,9 +71,9 @@ timemane/
 │  │  ├─ operations.js       操作 schema 校验、预览 diff、应用到状态
 │  │  └─ local-parser.js     无 Key 时的中文规则解析
 │  └─ web/                   [backend] 可选：静态文件服务工具（也可并入 server.js）
-├─ public/                   [frontend] 中控台 SPA（index.html/app.js/...）
+├─ public/                   [frontend] 中控台 SPA（index.html/app.js/...）；电脑接收端 player.html + js/player-page.js + js/receiver.js；手机摄像头直播 camera.html + js/camera-page.js
 ├─ test/                     [按任务] node:test 单测与集成测试
-├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js / xiaomi-auth.js / build-exe.ps1（单文件 exe 打包）/ launcher/TimeMane.cs（启动器源码）/ autostart.bat / doctor.bat / fix-sleep.bat
+├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js / xiaomi-auth.js / build-exe.ps1（单文件 exe 打包）/ launcher/TimeMane.cs（启动器源码）/ autostart.bat / doctor.bat / fix-sleep.bat / receiver.ps1（接收端启动/守护/自启安装）/ receiver-window.ps1（直播开始/结束时恢复/最小化接收端窗口）/ receiver-autostart.bat / receiver-start.bat / receiver-stop.bat / receiver-autostart-remove.bat
 └─ docs/                     [docs] 细分文档（使用手册、小爱 DLNA、小爱语音播报、Android、Windows 部署、远程访问、FAQ）
 ```
 
@@ -267,7 +269,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 
 | 方法 | 路径 | 说明 / 请求体 | 响应 |
 | --- | --- | --- | --- |
-| GET | `/api/health` | 健康检查（免鉴权） | `{ ok:true, name:"timemane", version, uptimeMs, time }` |
+| GET | `/api/health` | 健康检查（免鉴权） | `{ ok:true, name:"timemane", version, uptimeMs, time, httpsReady, httpsPort }`（后两项供手机摄像头直播页拼 HTTPS 地址） |
 | GET | `/api/auth` | 是否启用 PIN（免鉴权） | `{ pinEnabled }` |
 | POST | `/api/login` | `{ pin }` | `{ token, pinEnabled }` |
 | GET | `/api/state` | 全量快照 | `{ state, runtime }` |
@@ -278,8 +280,8 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | POST | `/api/settings/pin` | `{ pin, currentPin? }`，pin 为空字符串=取消 PIN；设置时 pin 必须 4-8 位数字 | `{ state, runtime }` |
 | GET | `/api/xiaomi/status` | 小爱云端语音播报状态：`{ configured, attached, devices:[{did,name,model,online}], importedAt, lastAt, lastError, settings }` | 同左 |
 | POST | `/api/xiaomi/test` | `{ text?, dids? }` 发送一次测试语音播报；`dids` 可只发指定音箱（逐台试播排查） | `{ ok, text, results:[{did,name,ok,detail,tookMs}], detail }` |
-| GET | `/api/talk/status` | 实时喊话状态：`{ talker:{name,clientId,speaking,since}\|null, listeners, stats:{framesIn,bytesIn,framesOut,talkTotalMs}, httpsPort, httpsReady, lanIp, mdnsHost }` | 同左 |
-| WS | `/ws/talk?role=talk\|play&name=&clientId=&token=` | 实时喊话通道（JSON 控制消息 + Int16 PCM 二进制帧）。握手同样校验 PIN token；同一时间只允许一个 `talk`，`play` 可多个 | 见 §7.5 |
+| GET | `/api/talk/status` | 实时喊话 / 摄像头直播状态：`{ talker:{name,clientId,speaking,since}\|null, live:{name,clientId,since,mime}\|null, cameraOnline, listeners, listenersReady, viewers, stats:{framesIn,bytesIn,framesOut,talkTotalMs,liveFramesIn,liveBytesIn,liveTotalMs}, httpsPort, httpsReady, lanIp, mdnsHost, updatedAt }`；原 `talker/listeners/stats.framesIn/bytesIn/framesOut/talkTotalMs` 字段保留 | 同左 |
+| WS | `/ws/talk?role=talk\|play\|camera\|view&name=&clientId=&token=` | 实时喊话 / 摄像头直播通道（JSON 控制消息 + 二进制帧）：`talk→play` 转发 16kHz PCM，`camera→view` 转发 WebM 分片；同一时间仅 1 个 `talk`、1 个 `camera`，`play`/`view` 可多个；本机 `127.0.0.1` 连 `play/view` 免 token | 见 §7.5 |
 | POST | `/api/schedules` | 新增：`{ name, time, days, bellId, type?, enabled?, targets?, volume?, remark? }` | `201 { state, runtime }` |
 | PATCH | `/api/schedules/:id` | 部分字段更新（同上字段） | `{ state, runtime }` |
 | DELETE | `/api/schedules/:id` | 删除 | `{ state, runtime }` |
@@ -326,20 +328,28 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 - 内置铃声：`GET /audio/builtin/<file>` → `assets/bells/<file>`，`Content-Type` 按扩展名，**必须支持 Range**（DLNA 会发 `Range: bytes=0-`），支持 HEAD。
 - 上传铃声：`GET /audio/upload/<file>` → `data/bells/uploads/<file>`，同样支持 Range。
 - 其他静态：`GET /` → `public/index.html`；`/app.js` 等 → `public/`；防 `..` 穿越；`index.html` 不缓存，带 hash/版本的文件可 `max-age=300`。
-- 播放端页面：`GET /player.html`（独立小窗口，使用同源静态资源）。
+- 播放端页面：`GET /player.html`（电脑接收端：打开即自动连接、自动开声，喊话出声 / 摄像头直播自动全屏；由 `tools/receiver.ps1` 以 kiosk 窗口常驻）。
+- 手机直播页面：`GET /camera.html`（手机摄像头直播发送端；`getUserMedia`/`MediaRecorder` 要求 HTTPS 页面，开了 PIN 时需先登录中控台拿 token）。
+- 页面路由均为静态资源，不需要登录即可加载；接口与 WebSocket 连接仍按 PIN 鉴权（本机回环 `play/view` 例外，见 §7.5）。
 - DLNA 播放 URL 必须使用服务器**局域网 IP**（`runtime.server.lanIp`），不能用 `127.0.0.1`。
 
-### 7.5 实时喊话 WebSocket 协议（`/ws/talk`）
+### 7.5 实时喊话 / 摄像头直播 WebSocket 协议（`/ws/talk`）
 
-- 握手：标准 RFC6455；升级请求同样走 PIN 校验（`?token=` 或 `X-Token`），未授权返回 HTTP 401 并断开。
-- 角色：`role=talk`（手机说话端，同一时间仅一个；同 `clientId` 重连会替换旧连接，其他设备返回 `TALKER_BUSY`）与 `role=play`（播放端，可多个）。
-- 音频格式：单声道 **16kHz / Int16 小端 PCM**，每帧 30ms（480 采样 = 960 字节），以二进制 WebSocket 帧传输；服务端只转发不落盘。
+- 握手：标准 RFC6455；升级请求同样走 PIN 校验（`?token=` 或 `X-Token`），未授权返回 HTTP 401 并断开。**例外**：来源地址为本机回环（`127.0.0.1` / `::1`）且 `role=play|view` 时免 token（开机自启的接收端浏览器里没有登录态；本机接收端本来就能物理接触服务器）。
+- 角色：
+  - `role=talk`：手机说话端，同一时间仅一个；同 `clientId` 重连会替换旧连接，其他设备返回 `TALKER_BUSY`。
+  - `role=play`：电脑接收端音频端，可多个；收到的音频直接送本机 WebAudio 播放。
+  - `role=camera`：手机摄像头直播端，同一时间仅一个；其他设备返回 `LIVE_BUSY`。
+  - `role=view`：电脑接收端画面端，可多个；用 `MediaSource` 边收边播。
+- 音频格式：单声道 **16kHz / Int16 小端 PCM**，每帧 30ms（480 采样 = 960 字节），以二进制 WebSocket 帧传输；`talk` 的二进制**只转发给 `play`**，服务端只转发不落盘。
+- 视频格式：手机 `MediaRecorder` 录制的 **WebM（VP8 + Opus，300ms 一片）**，以二进制 WebSocket 帧传输；`camera` 的二进制**只转发给 `view`**；服务端缓存第一片（WebM 初始化段，≤512KB）。
 - JSON 消息（文本帧）：
-  - 服务端 → 客户端：`{type:"welcome", role, clientId, name, status}`、`{type:"presence", status:{talker,listeners,...}}`、`{type:"error", code, message}`、`{type:"pong", at}`
-  - 客户端 → 服务端：`{type:"start"}` / `{type:"stop"}`（talk 端开始/结束说话）、`{type:"ping"}`
-- 服务端心跳：每 25s 发 ping，60s 无 pong 断开；发送缓冲超过 2MB 时丢弃音频帧（保命控制消息）。
-- 状态接口 `/api/talk/status` 返回在线播放端数量与统计，前端 3s 轮询。
-- HTTPS：若 `data/certs/` 存在证书（`server.pfx` + `pfx-pass.txt`，或 `server.key` + `server.crt`），在 `HTTPS_PORT`（默认 8443）额外监听同一套 HTTP 与 WS 服务；这用于让手机浏览器获得安全上下文以调用 `getUserMedia`。
+  - 客户端 → 服务端：`{type:"start"}` / `{type:"stop"}`（talk 开始/结束说话、camera 开始/结束直播）、`{type:"audio-state", ready:true|false}`（play 上报本机声音是否已自动开启）、`{type:"name", name}`（改显示名，≤20 字）、`{type:"ping"}`。
+  - 服务端 → 客户端：`{type:"welcome", role, clientId, name, status}`、`{type:"presence", status}`（`status` 结构同 `/api/talk/status`）、`{type:"error", code, message}`（`TALKER_BUSY` / `LIVE_BUSY` 等）、`{type:"live-init", mime, data}`（直播中途才连上的 `view` 补发 WebM 初始化段，`data` 为 base64）、`{type:"pong", at}`。
+- 直播中途加入：`view` 连接时若已有直播且缓存了初始化段，服务端立即补发 `live-init`，否则画面无法解码。
+- 服务端心跳：每 25s 发 ping，60s 无 pong 断开；发送缓冲超过 2MB 时丢弃音视频帧（保命控制消息）。
+- 状态接口 `/api/talk/status` 返回在线数量与统计，前端 3s 轮询；`presence` 消息在连接/说话/直播/音频就绪变化时广播。
+- HTTPS：若 `data/certs/` 存在证书（`server.pfx` + `pfx-pass.txt`，或 `server.key` + `server.crt`），在 `HTTPS_PORT`（默认 8443）额外监听同一套 HTTP 与 WS 服务；这用于让手机浏览器获得安全上下文以调用 `getUserMedia`（麦克风/摄像头）。
 
 ## 8. SSE 协议
 
@@ -431,7 +441,7 @@ player.discover({ timeoutMs })
 6. **日历 Calendar**：默认每天响铃，页面只管理「停铃日」——顶部「响铃规则」卡片显示今天/明天是否响铃与条数，并提供一键「停铃 / 恢复响铃」；月历点日期可设为「正常响铃 / 停铃」+ 可选名称；「停铃日」列表可逐个「恢复响铃」。不再展示学期起止、调休上班、自定义覆盖（这些旧数据仍兼容执行）。
 7. **日志 Logs**：按时间倒序列出（类型、结果色标、详情、来源），筛选（全部/打铃/错误），清空。
 8. **设置 Settings**：学校名、默认音量、静音、模拟模式、本机兜底（含「测试本机出声」按钮，走 `POST /api/play`，无音箱时由服务端本机声卡兜底；与浏览器「本机试听」不是一回事）、自动发现、优先 mp3、外观主题（浅色/深色/跟随系统）、PIN 设置/取消、备份导出（下载 JSON）、导入（选择 JSON）、关于（版本/服务器信息）；显示服务器时间与局域网地址，方便手机输入。
-9. **实时喊话 Talk**：手机当麦克风 → 服务器 WebSocket 转发 → 电脑播放端窗口用本机声卡实时播放。页面包含：电脑播放端卡片（打开独立小窗口 `/player.html`、播放端在线数、HTTPS 状态）、手机说话卡片（开始/停止说话、电平条、计时、已发送帧数、麦克风权限/HTTPS 提示）、使用步骤说明；非 HTTPS 页面显示「改用 https://IP:8443」的操作提示；同一时间仅一台手机说话。
+9. **喊话与直播 Talk**：手机麦克风 / 摄像头 → 服务器 WebSocket 转发 → 电脑常驻接收端（`/player.html`，打开即自动连接、自动开声，直播自动全屏）。页面分三块卡片：① 电脑接收端（在线台数、`listenersReady` 自动播放状态、HTTPS 状态、「打开接收端窗口」调试入口、装自启提示）；② 手机喊话（开始/停止说话、电平条、计时、已发送帧数、被占用 / 接收端不在线 / 自动播放被拦截的提示）；③ 手机摄像头直播（复制直播地址 `https://<IP>:8443/camera.html`、直播状态、观看端数量、开播/停止步骤）。非 HTTPS 页面显示「改用 https://IP:8443」的操作提示；同一时间仅一台手机说话、一台手机直播。
 10. **联动**：SSE 保持连接；断线显示「同步中…」并自动重连；收到 state 全量刷新渲染；操作后局部 loading 直至快照返回；本地时钟每秒刷新倒计时（用 `runtime.nowMs - Date.now()` 偏移）。
 
 ### 10.3 前端约定
@@ -442,7 +452,7 @@ player.discover({ timeoutMs })
 - 页面状态管理简单可靠：单一 `state` 全局对象 + 渲染函数；避免复杂框架。
 - 外观主题：存储在 `localStorage["timemane-theme"]`（`light` / `dark` / `auto`，默认 `light`），仅对本设备生效；`index.html` 内联脚本需在样式表之前应用一次，避免首屏闪色；顶栏与「设置 → 外观」都能切换。
 - 快捷调节：顶栏音量面板常驻（点击展开，点外部 / Esc 关闭，重渲染后保持展开）；作息表行内快捷入口复用 `openPopover` 浮层；浮层 `z-index` 必须低于模态框；试听统一走 `auditionBell(bell, { volume })`，按「日程音量 → 全局音量」播放；音量 `null` 语义 = 跟随全局。
-- 实时喊话：采集用 `getUserMedia` + AudioWorklet（回退 ScriptProcessor），发送 16kHz/16bit 单声道 30ms PCM；播放端用 WebAudio 按 120ms 抖动缓冲排程播放（`src` 端 `public/js/talk-client.js`）；离开页面（hash 变化/pagehide）必须停止麦克风、关闭 WS、释放 Wake Lock；页面重渲染不得中断正在进行的说话（状态放模块级）。
+- 实时喊话 / 直播：采集用 `getUserMedia` + AudioWorklet（回退 ScriptProcessor），发送 16kHz/16bit 单声道 30ms PCM；播放端用 WebAudio 按 120ms 抖动缓冲排程播放（`src` 端 `public/js/talk-client.js`）；离开页面（hash 变化/pagehide）必须停止麦克风、关闭 WS、释放 Wake Lock；页面重渲染不得中断正在进行的说话（状态放模块级）。接收端 `public/js/receiver.js` 同时连 `play`/`view` 两条通道，自动开声并上报 `audio-state`，直播用 `MediaSource` 播放 WebM 分片，开始自动全屏、停止自动收起；手机直播页 `public/js/camera-page.js` 用 `MediaRecorder` 300ms 分片，切到后台/离开页面必须停止直播并释放摄像头。开机自启的接收端用 `127.0.0.1` 连 `play/view` 免 token。
 - 铃声库：「适用于…」弹窗只能**新增**使用该铃声的日程（已在用的锁定，取消请到作息表换铃），应用走 `POST /api/schedules/bulk` `{action:"bell", ids, bellId}`；卡片 `⋯` 菜单复用 `openPopover`。
 - 只用电脑打铃：`tools\autostart.bat` 在用户「启动」文件夹写入 `TimeMane 校园铃声中控台.lnk`（目标 `wscript.exe` + `tools\start-hidden.vbs`，静默后台启动，日志写 `data\server.log`）；不得使用「不管用户是否登录」的计划任务来跑本机声卡（Session 0 无音频）。`tools\doctor.bat` 只读体检（服务器/自启/自动登录/睡眠/声卡/配置/日志），不得修改系统设置；关闭睡眠由 `tools\fix-sleep.bat` 在用户确认 UAC 后执行 `powercfg`。
 - 单文件 EXE：`tools\launcher\TimeMane.cs`（WinForms，C# 5 语法、零外部依赖）首次运行把内嵌 zip（`src/public/assets/docs/tools` + 内置 `node.exe`）解压到 `%LOCALAPPDATA%\TimeMane\app`（可用 `TIMEMANE_HOME` 改位置），然后经 `tools\start-hidden.vbs` 后台启动、健康检查通过后打开浏览器，并把 `--silent/--stop/--status/--doctor/--autostart/--autostart-off/--import-data` 转发给原脚本；启动器日志写 `%LOCALAPPDATA%\TimeMane\launcher.log`。`tools\start-hidden.vbs`、`tools\autostart.ps1`、`tools\doctor.ps1` 必须优先使用 `<root>\node\node.exe` 内置运行时，没有才回退系统 `node`。打包由 `tools\build-exe.ps1` 用 Windows 自带 csc.exe（.NET Framework 4.x，`System.IO.Compression(.FileSystem)` + WinForms）完成，产物 `dist\TimeMane.exe` 不入库。手机端不提供 APK，统一走 PWA（manifest + 添加到主屏幕）。
@@ -460,10 +470,11 @@ player.discover({ timeoutMs })
 6. `docs/api.md`：接口简表（可直接引用本契约 §7）。
 7. `docs/usage.md`：老师视角使用手册：10 分钟上线、首次配置（设置/PIN/音箱/作息表模板/停铃日）、演练验收、日常操作、按场景查操作、定期检查清单与常见坑。
 8. `docs/xiaomi-tts.md`：小爱云端语音播报（可选通道）：适用型号、账号凭据准备、启用步骤、限制与排错。
-9. `docs/phone-talk.md`：实时喊话：原理与限制、HTTPS 证书生成（`tools/make-cert.bat`）、播放端使用、手机访问、延迟/音质、排错表与安全说明。
-10. `docs/pc-only.md`：只用电脑打铃：方案对比（电脑声卡 / DLNA 音箱 / 小爱云端播报 / 闲置手机 / 蓝牙）、接线、防睡眠（`tools\fix-sleep.bat`）、开机自启与自动登录（`tools\autostart.bat`）、`tools\doctor.bat` 体检项目与「失效」排查表、维护命令。
-11. `docs/exe.md`：单文件 EXE：使用（双击/首次导入配置/放对目录）、命令表（`--silent/--stop/--status/--doctor/--autostart/--autostart-off/--import-data`）、数据位置与备份迁移、更新卸载、自己构建（`tools\build-exe.ps1`）、为什么没有 APK（PWA 说明）、常见问题（双击没反应/首次慢/端口/换目录）。
-12. `docs/remote-access.md`：远程访问（外网控制，可选）：为什么用/安全前提（必须先设 PIN、默认关闭、用完停止）、方案对比（固定域名/快速隧道/Tailscale/端口映射）、Cloudflare 固定域名完整步骤、快速隧道、手机使用、停止与彻底删除、故障排查表、安全清单、隐私说明（TLS 在 Cloudflare 边缘终结）。
+9. `docs/phone-talk.md`：实时喊话：原理与限制、HTTPS 证书生成（`tools/make-cert.bat`）、常驻接收端（`tools\receiver-autostart.bat` / `receiver-start.bat` / `receiver-stop.bat` / `receiver-autostart-remove.bat`）、手机访问、延迟/音质、排错表与安全说明。
+10. `docs/live.md`：摄像头直播 + 电脑常驻接收端：原理（MediaRecorder → WebSocket → MediaSource）、电脑一次性安装开机自启与浏览器要求、手机开播步骤、画质/声音/流量、延迟、全屏与停止、常见问题、安全限制。
+11. `docs/pc-only.md`：只用电脑打铃：方案对比（电脑声卡 / DLNA 音箱 / 小爱云端播报 / 闲置手机 / 蓝牙）、接线、防睡眠（`tools\fix-sleep.bat`）、开机自启与自动登录（`tools\autostart.bat`）、`tools\doctor.bat` 体检项目与「失效」排查表、维护命令。
+12. `docs/exe.md`：单文件 EXE：使用（双击/首次导入配置/放对目录）、命令表（`--silent/--stop/--status/--doctor/--autostart/--autostart-off/--import-data`）、数据位置与备份迁移、更新卸载、自己构建（`tools\build-exe.ps1`）、为什么没有 APK（PWA 说明）、常见问题（双击没反应/首次慢/端口/换目录）。
+13. `docs/remote-access.md`：远程访问（外网控制，可选）：为什么用/安全前提（必须先设 PIN、默认关闭、用完停止）、方案对比（固定域名/快速隧道/Tailscale/端口映射）、Cloudflare 固定域名完整步骤、快速隧道、手机使用、停止与彻底删除、故障排查表、安全清单、隐私说明（TLS 在 Cloudflare 边缘终结）。
 
 文档中链接真实可信（可引用小米官方帮助页等），命令与文件名必须和仓库一致。`.bat`/`.sh` 要能用（UTF-8、检测 node、提示地址）。
 
@@ -473,6 +484,7 @@ player.discover({ timeoutMs })
 - `node src/server.js` 启动无报错，`curl http://127.0.0.1:8787/api/health` 返回 ok。
 - 集成测试（backend）：启动临时端口 + 临时 DATA_DIR，覆盖：health、state、CRUD 日程、bulk shift/bell/volume、模板、上传铃声、日志、备份、PIN 登录流程（错误/正确 token）、SSE 至少收到 hello 与一次 state。
 - 实时喊话集成测试：Node 内置 WebSocket 客户端模拟 talk/play，覆盖二进制音频转发、presence 状态、TALKER_BUSY、同 clientId 重连替换、PIN 开启后未授权 401 / 带 token 可连。
+- 摄像头直播契约：模拟 camera/view，覆盖 WebM 分片转发、LIVE_BUSY、直播中途加入补发 `live-init`、`audio-state` 上报同步到状态接口；本机回环 `play/view` 免 token（由集成测试/手工验证）。
 - HTTPS：`tools/make-cert.ps1` 生成的证书（`data/certs/server.pfx`）能在 8443 端口启动 `https` 与 `wss`；无证书时服务照常启动且 `httpsReady=false`。
 - 只用电脑打铃：`tools\autostart.ps1`（安装/卸载/状态/停止）在 Windows PowerShell 5.1 下可运行，快捷方式指向 `tools\start-hidden.vbs`；`tools\doctor.ps1` 只读输出体检结果且不修改系统设置；`tools\fix-sleep.bat` 通过 UAC 自提权执行 `powercfg`。
 - 单文件 EXE：`tools\build-exe.ps1` 构建成功产出 `dist\TimeMane.exe`；`TimeMane.exe --silent` 能首次解压并启动（`/api/health` 返回 `name=timemane` 与当前版本）、`--stop` 能停止、`--import-data <dir>` 能导入原 `data`；内置 `node\node.exe` 被 `start-hidden.vbs` 优先使用；启动器源码在 Windows 自带 csc（.NET Framework 4.x）下编译通过。

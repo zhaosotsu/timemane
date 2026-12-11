@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="light dark" />
+  <title>摄像头直播 · TimeMane</title>
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem('timemane-theme') || 'light';
+        if (mode !== 'light' && mode !== 'dark' && mode !== 'auto') mode = 'light';
+        var resolved = mode;
+        if (mode === 'auto') {
+          resolved = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+        }
+        document.documentElement.dataset.theme = resolved;
+      } catch (error) {
+        /* 忽略 */
+      }
+    })();
+  </script>
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
+  <link rel="stylesheet" href="/style.css" />
+  <style>
+    /* 手机摄像头直播发送端 —— 全部类名以 cam- 开头，避免和主应用样式冲突 */
+    body.cam-page {
+      min-height: 100dvh;
+      margin: 0;
+      padding: 14px 14px calc(26px + env(safe-area-inset-bottom, 0px));
+      background-image: var(--bg-grad);
+      display: flex;
+      justify-content: center;
+    }
+
+    .cam-shell {
+      width: 100%;
+      max-width: 520px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    /* ---------------- 顶栏 ---------------- */
+    .cam-top {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-height: 48px;
+    }
+    .cam-back {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      flex: none;
+      min-height: 44px;
+      padding: 0 10px 0 4px;
+      border-radius: 12px;
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13.5px;
+      transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+    }
+    .cam-back:hover {
+      background: var(--tint-1);
+      color: var(--text);
+    }
+    .cam-back .icon {
+      width: 20px;
+      height: 20px;
+    }
+    .cam-top-main {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+      flex: 1;
+    }
+    .cam-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0;
+      font-size: 17px;
+      font-weight: 650;
+      line-height: 1.3;
+      color: var(--text-bright);
+    }
+    .cam-title .icon {
+      color: var(--cyan);
+      flex: none;
+    }
+    .cam-status {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .cam-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--faint);
+      flex: none;
+      transition: background-color var(--dur-2) var(--ease-out), box-shadow var(--dur-2) var(--ease-out);
+    }
+    .cam-dot.is-ok {
+      background: var(--green);
+      box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.16);
+    }
+    .cam-dot.is-warn {
+      background: var(--amber);
+    }
+    .cam-dot.is-live {
+      background: var(--red);
+      box-shadow: 0 0 0 4px rgba(248, 113, 113, 0.18);
+      animation: camPulse 1.2s ease-in-out infinite;
+    }
+    @keyframes camPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.45; }
+    }
+
+    /* ---------------- 提示条 ---------------- */
+    .cam-alert {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 12px 13px;
+      border-radius: 13px;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .cam-alert .icon {
+      flex: none;
+      margin-top: 2px;
+    }
+    .cam-alert[hidden] {
+      display: none;
+    }
+    .cam-alert-warn {
+      border-color: rgba(245, 185, 66, 0.42);
+      background: rgba(245, 185, 66, 0.1);
+      color: var(--amber-text);
+    }
+    .cam-alert-error {
+      border-color: rgba(248, 113, 113, 0.42);
+      background: rgba(248, 113, 113, 0.1);
+      color: var(--red-text);
+    }
+    .cam-alert-body {
+      min-width: 0;
+      flex: 1;
+    }
+    .cam-alert-body strong {
+      display: block;
+      font-size: 13.5px;
+      color: inherit;
+      margin-bottom: 2px;
+    }
+    .cam-alert-body p {
+      margin: 0 0 6px;
+      color: var(--text-soft);
+      word-break: break-word;
+    }
+    .cam-alert-error .cam-alert-body p {
+      color: var(--red-text);
+    }
+    .cam-url {
+      display: block;
+      margin: 4px 0 8px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.5;
+      word-break: break-all;
+      user-select: all;
+    }
+    .cam-copy {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 34px;
+      padding: 0 13px;
+      border-radius: 9px;
+      border: 1px solid var(--line-strong);
+      background: var(--panel-3);
+      color: var(--text);
+      font-size: 12.5px;
+      font-family: inherit;
+      cursor: pointer;
+    }
+    .cam-copy:hover {
+      background: var(--panel-hover);
+    }
+    .cam-link {
+      color: var(--cyan-text);
+      text-decoration: none;
+      font-weight: 600;
+    }
+    .cam-link:hover {
+      text-decoration: underline;
+    }
+    .cam-login-link {
+      display: inline-flex;
+      align-items: center;
+      min-height: 32px;
+      margin-top: 2px;
+      font-size: 12.5px;
+    }
+    .cam-login-link[hidden] {
+      display: none;
+    }
+
+    /* ---------------- 预览区 ---------------- */
+    .cam-preview {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid var(--line-strong);
+      background: #04070d;
+      box-shadow: var(--shadow-lg);
+    }
+    .cam-preview video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: #04070d;
+    }
+    .cam-placeholder {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 16px;
+      color: rgba(226, 238, 252, 0.66);
+      font-size: 13px;
+      text-align: center;
+      background:
+        radial-gradient(520px 260px at 50% 18%, rgba(34, 211, 238, 0.14), transparent 68%),
+        #04070d;
+    }
+    .cam-placeholder[hidden] {
+      display: none;
+    }
+    .cam-placeholder .icon {
+      color: var(--cyan);
+      opacity: 0.85;
+    }
+    .cam-badge {
+      position: absolute;
+      z-index: 2;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 999px;
+      background: rgba(4, 10, 18, 0.72);
+      color: #f2f7ff;
+      font-size: 12px;
+      font-weight: 600;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+    }
+    .cam-badge[hidden] {
+      display: none;
+    }
+    .cam-live-badge {
+      top: 10px;
+      left: 10px;
+      background: rgba(190, 30, 42, 0.88);
+    }
+    .cam-live-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #fff;
+      animation: camLiveBlink 1.4s ease-in-out infinite;
+    }
+    @keyframes camLiveBlink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.25; }
+    }
+    .cam-viewers-pill {
+      top: 10px;
+      right: 10px;
+    }
+    .cam-viewers-pill .icon {
+      width: 13px;
+      height: 13px;
+      color: var(--cyan-text-strong);
+    }
+    .cam-clock {
+      right: 10px;
+      bottom: 10px;
+      font-family: var(--mono);
+      letter-spacing: 0.04em;
+    }
+    .cam-stat-pill {
+      left: 10px;
+      bottom: 10px;
+      color: rgba(232, 241, 251, 0.86);
+      font-weight: 500;
+    }
+    .cam-stat-pill[hidden] {
+      display: none;
+    }
+
+    .cam-hint-line {
+      margin: -4px 0 0;
+      padding: 0 2px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--amber-text);
+    }
+    .cam-hint-line[hidden] {
+      display: none;
+    }
+
+    /* ---------------- 大按钮 ---------------- */
+    .cam-toggle {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      width: 100%;
+      min-height: 58px;
+      padding: 0 18px;
+      border-radius: 15px;
+      border: 1px solid transparent;
+      font-family: inherit;
+      font-size: 17.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      cursor: pointer;
+      transition: transform var(--dur-1) var(--ease-spring), filter var(--dur-1) var(--ease-out),
+        box-shadow var(--dur-2) var(--ease-out);
+      touch-action: manipulation;
+    }
+    .cam-toggle:active {
+      transform: translateY(1px) scale(0.99);
+    }
+    .cam-toggle:disabled {
+      cursor: not-allowed;
+      opacity: 0.62;
+      transform: none;
+    }
+    .cam-toggle .icon {
+      flex: none;
+    }
+    .cam-toggle.is-idle {
+      background: linear-gradient(180deg, #22d3ee, #0891b2);
+      border-color: #0e7490;
+      color: var(--on-accent);
+      box-shadow: 0 16px 30px -18px rgba(34, 211, 238, 0.65);
+    }
+    .cam-toggle.is-idle:not(:disabled):hover {
+      filter: brightness(1.06);
+    }
+    .cam-toggle.is-live {
+      background: linear-gradient(180deg, #f87171, #d83a3a);
+      border-color: #b91c1c;
+      color: #fff;
+      box-shadow: 0 16px 30px -18px rgba(248, 113, 113, 0.6);
+    }
+    .cam-toggle.is-live:not(:disabled):hover {
+      filter: brightness(1.06);
+    }
+    .cam-toggle.is-busy {
+      cursor: progress;
+    }
+
+    /* ---------------- 次要控件 ---------------- */
+    .cam-card {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 14px;
+      border-radius: 15px;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+    }
+    .cam-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .cam-flip {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 44px;
+      padding: 0 14px;
+      border-radius: 11px;
+      border: 1px solid var(--line-strong);
+      background: var(--panel-3);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color var(--dur-1) var(--ease-out), transform var(--dur-1) var(--ease-spring);
+    }
+    .cam-flip:hover {
+      background: var(--panel-hover);
+    }
+    .cam-flip:active {
+      transform: translateY(1px) scale(0.99);
+    }
+    .cam-flip .icon {
+      flex: none;
+      color: var(--cyan);
+    }
+    .cam-switch {
+      flex: 1;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      min-height: 44px;
+      padding: 0 12px;
+      border-radius: 11px;
+      border: 1px solid var(--line);
+      background: var(--surface-1);
+      font-size: 13.5px;
+      color: var(--text-soft);
+      cursor: pointer;
+      user-select: none;
+    }
+    .cam-switch input {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .cam-switch-track {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      flex: none;
+      border-radius: 999px;
+      background: var(--control-track);
+      transition: background-color var(--dur-2) var(--ease-out);
+    }
+    .cam-switch-thumb {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: var(--control-knob);
+      transition: transform var(--dur-2) var(--ease-spring), background-color var(--dur-2) var(--ease-out);
+    }
+    .cam-switch input:checked + .cam-switch-track {
+      background: var(--cyan-deep);
+    }
+    .cam-switch input:checked + .cam-switch-track .cam-switch-thumb {
+      transform: translateX(16px);
+      background: #fff;
+    }
+    .cam-switch input:focus-visible + .cam-switch-track {
+      outline: 2px solid var(--cyan);
+      outline-offset: 2px;
+    }
+    .cam-switch.is-disabled {
+      opacity: 0.52;
+      cursor: not-allowed;
+    }
+    .cam-switch-text {
+      white-space: nowrap;
+    }
+
+    .cam-quality {
+      display: flex;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--surface-1);
+    }
+    .cam-quality-btn {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1px;
+      min-height: 46px;
+      padding: 4px 6px;
+      border-radius: 9px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background-color var(--dur-1) var(--ease-out), color var(--dur-1) var(--ease-out);
+    }
+    .cam-quality-btn small {
+      font-size: 10.5px;
+      font-weight: 500;
+      color: var(--faint);
+      font-family: var(--mono);
+    }
+    .cam-quality-btn:hover:not(:disabled) {
+      background: var(--tint-1);
+      color: var(--text);
+    }
+    .cam-quality-btn.is-active {
+      border-color: var(--line-strong);
+      background: var(--muted-tint-strong);
+      color: var(--cyan-text);
+    }
+    .cam-quality-btn.is-active small {
+      color: var(--cyan-text-soft);
+    }
+    .cam-quality-btn:disabled {
+      cursor: not-allowed;
+      opacity: 0.55;
+    }
+    .cam-ctl-note {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+
+    /* ---------------- 电脑观看提示 ---------------- */
+    .cam-watch-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--text);
+    }
+    .cam-watch-title .icon {
+      color: var(--cyan);
+    }
+    .cam-watch p {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+    .cam-watch code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--field);
+      border: 1px solid var(--line);
+      color: var(--text-soft);
+    }
+
+    .cam-foot {
+      margin: 0;
+      padding: 0 2px;
+      font-size: 11.5px;
+      line-height: 1.7;
+      color: var(--faint);
+    }
+
+    /* ---------------- Toast ---------------- */
+    .cam-toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+      z-index: 40;
+      max-width: min(92vw, 460px);
+      transform: translateX(-50%);
+      padding: 11px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface-float);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.55;
+      box-shadow: var(--shadow-xl);
+      text-align: center;
+      animation: camToastIn var(--dur-2) var(--ease-out);
+    }
+    .cam-toast[hidden] {
+      display: none;
+    }
+    .cam-toast.is-success {
+      border-color: rgba(52, 211, 153, 0.55);
+      color: var(--green-text);
+    }
+    .cam-toast.is-warn {
+      border-color: rgba(245, 185, 66, 0.55);
+      color: var(--amber-text);
+    }
+    .cam-toast.is-error {
+      border-color: rgba(248, 113, 113, 0.55);
+      color: var(--red-text);
+    }
+    @keyframes camToastIn {
+      from { opacity: 0; transform: translate(-50%, 8px); }
+      to { opacity: 1; transform: translate(-50%, 0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .cam-dot.is-live,
+      .cam-live-dot,
+      .cam-toast {
+        animation: none;
+      }
+    }
+  </style>
+</head>
+<body class="cam-page">
+  <main class="cam-shell">
+    <header class="cam-top">
+      <a class="cam-back" href="/#/talk" aria-label="返回中控台喊话页">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">
+          <path d="M14.6 6 8.6 12l6 6" />
+        </svg>
+        <span>中控台</span>
+      </a>
+      <div class="cam-top-main">
+        <h1 class="cam-title">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">
+            <rect x="2.8" y="6.2" width="13.4" height="11.6" rx="2.4" />
+            <path d="m16.2 10.4 4.6-2.8v8.8l-4.6-2.8" />
+            <circle cx="9.5" cy="12" r="2.4" />
+          </svg>
+          <span>摄像头直播</span>
+        </h1>
+        <div class="cam-status">
+          <span class="cam-dot" id="conn-dot"></span>
+          <span id="conn-text">正在连接服务器…</span>
+        </div>
+      </div>
+    </header>
+
+    <div class="cam-alert cam-alert-warn" id="secure-banner" hidden>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">
+        <path d="M12 3.6 21.2 20H2.8z" />
+        <path d="M12 9.4v4.8" />
+        <circle cx="12" cy="17.4" r="1" fill="currentColor" stroke="none" />
+      </svg>
+      <div class="cam-alert-body">
+        <strong>当前不是 HTTPS 连接，摄像头无法使用</strong>
+        <p>手机浏览器只允许 HTTPS 页面打开摄像头。请让手机改用下面的地址打开本页：</p>
+        <code class="cam-url" id="secure-url">https://127.0.0.1:8443/camera.html</code>
+        <button class="cam-copy" id="secure-copy" type="button">复制 HTTPS 地址</button>
+      </div>
+    </div>
+
+    <div class="cam-alert cam-alert-error" id="err-box" hidden>
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">
+        <circle cx="12" cy="12" r="8.8" />
+        <path d="M8.8 8.8l6.4 6.4M15.2 8.8l-6.4 6.4" />
+      </svg>
+      <div class="cam-alert-body">
+        <p id="err-text"></p>
+        <a class="cam-link cam-login-link" id="login-link" href="/#/talk" target="_blank" rel="noopener" hidden>去中控台登录 / 检查 PIN →</a>
+      </div>
+    </div>
+
+    <div class="cam-preview" id="preview">
+      <video id="video" autoplay muted playsinline aria-label="摄像头预览"></video>
+      <div class="cam-placeholder" id="placeholder">
+        <svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">
+          <rect x="2.8" y="6.2" width="13.4" height="11.6" rx="2.4" />
+          <path d="m16.2 10.4 4.6-2.8v8.8l-4.6-2.8" />
+          <circle cx="9.5" cy="12" r="2.4" />
+        </svg>
+        <span>点下方「开始直播」使用手机摄像头</span>
+      </div>
+      <div class="cam-badge cam-live-badge" id="live-badge" hidden>
+        <span class="cam-live-dot"></span>
+        <span>直播中</span>
+      </div>
+      <div class="cam-badge cam-viewers-pill" id="viewers-pill" hidden>
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">
+          <circle cx="12" cy="12" r="2.2" />
+          <path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4" />
+          <path d="M5 5a10 10 0 0 0 0 14M19 5a10 10 0 0 1 0 14" />
+        </svg>
+        <span id="viewers-text">观看端 0</span>
+      </div>
+      <div class="cam-badge cam-clock" id="clock" hidden>00:00</div>
+      <div class="cam-badge cam-stat-pill" id="stat-pill" hidden><span id="stat-text">已发送 0 片</span></div>
+    </div>
+
+    <p class="cam-hint-line" id="viewer-warn" hidden>没有电脑接收端在线，直播不会出画/出声（仍可继续直播）</p>
+    <p class="cam-hint-line" id="busy-hint" hidden>另一台设备正在直播，同一时间只允许一台手机直播。</p>
+
+    <button class="cam-toggle is-idle" id="toggle-btn" type="button">开始直播</button>
+
+    <section class="cam-card">
+      <div class="cam-row">
+        <button class="cam-flip" id="flip-btn" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">
+            <path d="M4 8.2h12.4l-3-3" />
+            <path d="M20 15.8H7.6l3 3" />
+            <path d="M16.4 8.2a5 5 0 0 1 3.6 4.8" />
+            <path d="M7.6 15.8A5 5 0 0 1 4 11" />
+          </svg>
+          <span id="flip-label">前置摄像头</span>
+        </button>
+        <label class="cam-switch" id="audio-switch">
+          <input type="checkbox" id="audio-toggle" checked />
+          <span class="cam-switch-track"><span class="cam-switch-thumb"></span></span>
+          <span class="cam-switch-text">同时传声音</span>
+        </label>
+      </div>
+      <div class="cam-quality" role="radiogroup" aria-label="直播画质">
+        <button class="cam-quality-btn" type="button" data-quality="360p" role="radio" aria-checked="false">流畅<small>360p</small></button>
+        <button class="cam-quality-btn" type="button" data-quality="480p" role="radio" aria-checked="false">标准<small>480p</small></button>
+        <button class="cam-quality-btn" type="button" data-quality="720p" role="radio" aria-checked="true">高清<small>720p</small></button>
+      </div>
+      <p class="cam-ctl-note" id="ctl-note">画质越高越清晰，也更占网络带宽。声音默认开启。</p>
+    </section>
+
+    <section class="cam-card cam-watch">
+      <div class="cam-watch-title">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="icon">
+          <rect x="3" y="4.2" width="18" height="12.2" rx="1.8" />
+          <path d="M9 20h6M12 16.4V20" />
+        </svg>
+        <span>电脑端观看</span>
+      </div>
+      <p>
+        在接音箱的电脑上打开中控台「喊话」页，电脑接收端会自动全屏播放画面和声音；
+        也可以直接打开 <a class="cam-link" href="/player.html" target="_blank" rel="noopener">/player.html</a>
+        （电脑接收端页面，需在电脑上打开）。
+      </p>
+    </section>
+
+    <p class="cam-foot">
+      手机与电脑需在同一局域网；直播时请保持本页在前台（页面切到后台会自动停止直播）。
+      首次使用请允许摄像头和麦克风权限，屏幕常亮会自动开启。
+    </p>
+  </main>
+
+  <div class="cam-toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script type="module" src="/js/camera-page.js"></script>
+</body>
+</html>

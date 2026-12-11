@@ -9,6 +9,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { ASSETS_BELLS_DIR, loadBellCatalog, ROOT_DIR } from './core/catalog.js';
@@ -101,6 +102,12 @@ function safeResolve(baseDir, relativePath) {
   const resolved = path.resolve(base, decoded);
   if (resolved !== base && !resolved.startsWith(base + path.sep)) return null;
   return resolved;
+}
+
+/** 是否为本机回环地址（127.0.0.1 / ::1）：本机接收端免 PIN 连接喊话/直播通道 */
+function isLoopbackAddress(address) {
+  const value = String(address || '').toLowerCase();
+  return value === '::1' || value === '::ffff:127.0.0.1' || value.startsWith('127.');
 }
 
 function parseRangeHeader(header, size) {
@@ -320,25 +327,29 @@ export async function createServer({
     },
   });
 
-  // 实时喊话：手机麦克风 → 服务器（本进程只转发二进制音频帧）→ 电脑播放端
+  // 实时喊话 / 摄像头直播：手机麦克风或摄像头 → 服务器（只转发二进制帧）→ 电脑接收端
   const talk = createTalkHub({
     logger: console,
     onEvent: (type, info) => {
       if (closed) return;
-      if (type !== 'talk-start' && type !== 'talk-stop') return;
+      if (type !== 'talk-start' && type !== 'talk-stop' && type !== 'live-start' && type !== 'live-stop') return;
       try {
-        const started = type === 'talk-start';
+        const started = type === 'talk-start' || type === 'live-start';
+        const isLive = type === 'live-start' || type === 'live-stop';
         addLog(store, {
           type: 'play',
           level: 'info',
           result: 'ok',
-          title: started ? '实时喊话开始' : '实时喊话结束',
+          title: isLive
+            ? (started ? '摄像头直播开始' : '摄像头直播结束')
+            : (started ? '实时喊话开始' : '实时喊话结束'),
           detail: started
-            ? `${info.name || '手机麦克风'}开始说话（电脑播放端 ${info.listeners} 台在线）`
-            : `${info.name || '手机麦克风'}结束说话`,
+            ? `${info.name || (isLive ? '手机摄像头' : '手机麦克风')}${isLive ? '开始直播' : '开始说话'}（电脑接收端 ${info.listeners} 台在线）`
+            : `${info.name || (isLive ? '手机摄像头' : '手机麦克风')}${isLive ? '结束直播' : '结束说话'}`,
           source: 'manual',
         });
         store.commit({ reason: 'mutation' });
+        if (isLive) toggleReceiverWindow(started ? 'show' : 'hide');
       } catch {
         /* 记录日志失败不影响喊话 */
       }
@@ -358,8 +369,12 @@ export async function createServer({
       rejectUpgrade(socket, 404, '未知的 WebSocket 路径');
       return;
     }
-    if (!auth.verifyRequest(req)) {
-      rejectUpgrade(socket, 401, '需要登录后使用实时喊话');
+    const role = url.searchParams.get('role') || 'talk';
+    // 本机接收端（127.0.0.1）连 play/view 免 PIN：开机自启的接收端浏览器配置文件里没有登录态。
+    const localReceiver = (role === 'play' || role === 'view')
+      && isLoopbackAddress(req.socket?.remoteAddress);
+    if (!localReceiver && !auth.verifyRequest(req)) {
+      rejectUpgrade(socket, 401, '需要登录后使用实时喊话/直播');
       return;
     }
     const conn = acceptWebSocket(req, socket, head);
@@ -368,10 +383,47 @@ export async function createServer({
       return;
     }
     talk.attach(conn, {
-      role: url.searchParams.get('role') || 'talk',
+      role,
       name: url.searchParams.get('name') || '',
       clientId: url.searchParams.get('clientId') || '',
     });
+  }
+
+  /**
+   * 摄像头直播开始/结束时唤起或收起「接收端」窗口（仅 Windows）。
+   * 接收端由 tools/receiver.ps1 以 kiosk 全屏窗口启动并最小化；
+   * 直播开始 → 恢复窗口（全屏）；直播结束 → 重新最小化，桌面恢复。
+   * 非 Windows、未安装接收端、或测试环境（TIMEMANE_NO_WINDOW_HELPER=1）时静默跳过。
+   * @param {'show'|'hide'} action
+   */
+  function toggleReceiverWindow(action) {
+    if (process.platform !== 'win32') return;
+    if (process.env.TIMEMANE_NO_WINDOW_HELPER === '1') return;
+    const script = path.join(ROOT_DIR, 'tools', 'receiver-window.ps1');
+    if (!fs.existsSync(script)) return;
+    const powershell = process.env.SystemRoot
+      ? path.join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      : 'powershell.exe';
+    try {
+      const child = spawn(
+        powershell,
+        [
+          '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+          '-File', script,
+          '-Action', action,
+          '-StateFile', path.join(resolvedDataDir, 'receiver-window.state'),
+        ],
+        // 注意：不要用 detached:true —— Windows 上 detach 出来的 PowerShell 找不到桌面窗口，
+        // 会把「恢复全屏」静默做失败；unref() 已足够让服务器退出时不被子进程拖住。
+        { stdio: 'ignore', windowsHide: true },
+      );
+      child.on('error', (error) => {
+        console.warn('[TimeMane] 接收端窗口控制失败：', error?.message || error);
+      });
+      child.unref();
+    } catch (error) {
+      console.warn('[TimeMane] 接收端窗口控制失败：', error?.message || error);
+    }
   }
 
   const player = createPlayer({

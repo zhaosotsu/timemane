@@ -13,6 +13,7 @@
 | Node.js | **20 或更高版本**（推荐装当前 LTS；本机已验证 v24） |
 | 网络 | 电脑用**网线**或稳定 WiFi，与手机、小爱音箱在**同一路由器、同一网段** |
 | 音箱 | 可选：支持 DLNA 的小爱音箱（需在小爱音箱 App 打开「DLNA 音乐播放」）；**没有音箱也能用**——到点用电脑自己的声卡播放，见 [pc-only.md](pc-only.md) |
+| 电脑接收端（可选，手机喊话 / 摄像头直播） | 手机和电脑同一 WiFi；电脑装 **Chrome 或 Edge**；手机需用 HTTPS（8443）访问。在电脑上双击 **`tools\receiver-autostart.bat`** 装一次接收端开机自启即可，见 [phone-talk.md](phone-talk.md)、[live.md](live.md) |
 | 电脑状态 | 打铃时段**不能关机/睡眠/休眠**，建议常开；先跑一次 `tools\fix-sleep.bat` 把自动睡眠关掉 |
 | 磁盘 | 至少 500 MB 空闲（程序很小，主要留给上传的铃声和备份） |
 
@@ -88,7 +89,7 @@
 [3/3] 正在启动服务器……（按 Ctrl+C 可停止）
 
 ========================================
-  TimeMane 校园铃声中控台  v1.4.0
+  TimeMane 校园铃声中控台  v1.12.0
 ========================================
   本机地址：   http://127.0.0.1:8787
   局域网地址： http://192.168.1.100:8787   ← 手机/平板用这个
@@ -126,8 +127,8 @@
 
 | 方向 | 协议/端口 | 用途 |
 | --- | --- | --- |
-| 入站 | **TCP 8787** | 手机/平板打开中控台；**小爱音箱来拉音频流** |
-| 入站 | **TCP 8443** | 仅当使用「手机实时喊话」时需要（HTTPS/WSS，见下方说明） |
+| 入站 | **TCP 8787** | 手机/平板打开中控台；**小爱音箱来拉音频流**；电脑接收端连接服务器 |
+| 入站 | **TCP 8443** | 仅当使用「手机喊话 / 摄像头直播」时需要（HTTPS/WSS，见下方说明） |
 | 入站/出站 | **UDP 1900** | SSDP 发现音箱（组播 `239.255.255.250:1900`） |
 
 ### 方法 A：首次启动时点「允许」（最简单）
@@ -163,20 +164,23 @@ netsh advfirewall firewall add rule name="TimeMane SSDP 1900 out" dir=out action
 > - 验证方法：手机能打开 `http://<电脑IP>:8787`，且音箱「测试播放」有声音，就说明防火墙通了。
 > - 如果学校网络被识别为「公用网络」，务必把该网络改成「专用网络」：设置 → 网络和 Internet → 属性 → 网络配置文件选「专用」。
 
-### 实时喊话：HTTPS 证书与 8443 端口（可选）
+### 手机喊话 / 摄像头直播：HTTPS 证书、8443 与电脑接收端（可选）
 
-手机浏览器只有在 **HTTPS 页面**里才允许网页使用麦克风。TimeMane 的做法是：原来的 8787（http）保持不变，另开一个 **8443（https）**端口专供手机喊话。
+手机浏览器只有在 **HTTPS 页面**里才允许网页使用麦克风和摄像头。TimeMane 的做法是：原来的 8787（http）保持不变，另开一个 **8443（https）**端口专供手机喊话和直播。
 
 1. 双击 **`tools\make-cert.bat`**，等出现「证书已生成」；证书写到 `data/certs/`（本机自签名，5 年有效，不联网）。
 2. 关掉服务器黑窗口，重新双击 `start-windows.bat`；窗口里会多一行「手机喊话：https://…:8443」。
 3. 防火墙放行 **TCP 8443**（首次启动点「允许」时会连 Node.js 一起放行；手动添加见下）。
-4. 手机打开 `https://<电脑IP>:8443/#/talk`，首次提示证书不受信任时点「高级 → 继续前往」。
+4. 手机打开 `https://<电脑IP>:8443/#/talk`（喊话页），首次提示证书不受信任时点「高级 → 继续前往」；摄像头直播页是 `https://<电脑IP>:8443/camera.html`（可在喊话页点「复制直播地址」）。
+5. 在电脑上双击 **`tools\receiver-autostart.bat`** 安装「**电脑接收端**」开机自启（详见 [live.md](live.md)）。它用 **Chrome 或 Edge** 的 kiosk 全屏窗口打开，启动后自动最小化、后台待命：手机喊话时自动出声，手机摄像头直播时自动全屏播放画面。停止用 `tools\receiver-stop.bat`，取消自启用 `tools\receiver-autostart-remove.bat`。
 
 ```bat
 netsh advfirewall firewall add rule name="TimeMane 8443 HTTPS" dir=in action=allow protocol=TCP localport=8443
 ```
 
-> 不用手机喊话就不必生成证书，也不影响打铃和原来的 http 访问。详细用法与排错见 [phone-talk.md](phone-talk.md)。
+> **端口没有变化**：中控台/接收端页面还是 **8787**，手机 HTTPS 还是 **8443**，喊话和直播都复用这两个端口，**不需要放行新端口**。
+>
+> 不用手机喊话/直播就不必生成证书，也不影响打铃和原来的 http 访问。详细用法与排错见 [phone-talk.md](phone-talk.md)（喊话）和 [live.md](live.md)（摄像头直播）。
 
 ---
 
@@ -230,6 +234,8 @@ netsh advfirewall firewall add rule name="TimeMane 8443 HTTPS" dir=in action=all
 4. 重启电脑验证：开机 → 自动登录 → 服务器自动启动 → 手机打开中控台能访问、到点能响。
 
 > **维护命令**：停止 `tools\stop-server.bat`；卸载自启 `tools\autostart-remove.bat`；体检 `tools\doctor.bat`；看状态 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\autostart.ps1 -Status`。
+>
+> **如果还要用手机喊话 / 摄像头直播**：再双击 **`tools\receiver-autostart.bat`** 装「**电脑接收端**」开机自启。它和服务器是两套独立自启、互不影响：接收端用 Chrome/Edge 的 kiosk 窗口打开接收页面，启动后自动最小化，手机喊话时自动出声、直播时自动全屏。停止用 `tools\receiver-stop.bat`，取消自启用 `tools\receiver-autostart-remove.bat`，详见 [live.md](live.md)。
 >
 > **用单文件 exe 版**：安装自启用 `TimeMane.exe --autostart`，停止 `TimeMane.exe --stop`，体检 `TimeMane.exe --doctor`（原理相同，只是入口换成 exe），见 [exe.md](exe.md)。
 
@@ -404,6 +410,7 @@ v1.2 起，服务器启动时会做两件事，让同一 WiFi 的设备用「好
 - [ ] 新建一条 1–2 分钟后的日程，到点确实响
 - [ ] 日志里有对应的 `ok` 记录
 - [ ] 重启电脑后服务器能自动起来（`tools\autostart.bat` + 自动登录）
+- [ ] （可选）手机喊话 / 摄像头直播：电脑接收端在线（`tools\receiver-autostart.bat`），手机用 `https://<电脑IP>:8443` 打开能出声 / 出画面
 - [ ] `tools\doctor.bat` 体检：没有「问题」项
 - [ ] 导出备份文件成功
 - [ ] （用 exe 版时）双击 `TimeMane.exe` 能打开中控台、`TimeMane.exe --stop` 能停、`TimeMane.exe --doctor` 能体检

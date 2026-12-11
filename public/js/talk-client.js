@@ -36,7 +36,9 @@ export class TalkSocket {
    */
   constructor(options = {}) {
     this.options = options;
-    this.role = options.role === 'play' ? 'play' : 'talk';
+    // 四种角色：talk（手机麦克风）/ play（电脑接收端音频）/ camera（手机摄像头）/ view（电脑接收端画面）
+    const roles = ['talk', 'play', 'camera', 'view'];
+    this.role = roles.includes(options.role) ? options.role : 'talk';
     this.name = String(options.name || '').slice(0, 20);
     this.clientId = String(options.clientId || '');
     this.ws = null;
@@ -332,6 +334,7 @@ export function createPlayer({ onLevel, onState } = {}) {
   let running = false;
   let lastPacketAt = 0;
   let playedMs = 0;
+  let volumeLevel = 1;
 
   function ensureContext() {
     if (ctx) return ctx;
@@ -341,18 +344,26 @@ export function createPlayer({ onLevel, onState } = {}) {
       ctx = new AudioContext();
     }
     gain = ctx.createGain();
-    gain.gain.value = 1;
+    gain.gain.value = volumeLevel;
     gain.connect(ctx.destination);
     return ctx;
   }
 
-  /** 用户手势后调用：解锁音频并开始接收 */
+  /** 用户手势后调用：解锁音频并开始接收；返回是否真的能出声（自动播放策略可能拦截） */
   async function start() {
     ensureContext();
-    await ctx.resume();
+    try {
+      const resume = ctx.resume();
+      // 某些浏览器在未获得用户手势时 resume() 会一直 pending：最多等 300ms 再按状态判断
+      await Promise.race([resume, new Promise((resolve) => setTimeout(resolve, 300))]);
+    } catch {
+      /* 忽略 resume 失败，下面按 state 判断 */
+    }
     running = true;
     nextTime = 0;
-    onState?.('running');
+    const ready = ctx.state === 'running';
+    onState?.(ready ? 'running' : 'blocked');
+    return ready;
   }
 
   function stop() {
@@ -364,9 +375,10 @@ export function createPlayer({ onLevel, onState } = {}) {
   /** 收到一帧 PCM */
   function push(arrayBuffer) {
     if (!running || !ctx) return;
+    // 还没解锁成功（自动播放被拦截）时丢弃，避免恢复后一堆旧帧同时炸出来
+    if (ctx.state !== 'running') return;
     const pcm = new Int16Array(arrayBuffer);
     if (!pcm.length) return;
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     const audioBuffer = ctx.createBuffer(1, pcm.length, ctx.sampleRate);
     const data = audioBuffer.getChannelData(0);
     let peak = 0;
@@ -395,11 +407,16 @@ export function createPlayer({ onLevel, onState } = {}) {
     stop,
     push,
     setVolume(value) {
+      volumeLevel = Math.max(0, Math.min(1, Number(value)));
       if (!gain) return;
-      gain.gain.value = Math.max(0, Math.min(1, Number(value)));
+      gain.gain.value = volumeLevel;
     },
     get running() {
       return running;
+    },
+    /** 是否真的能出声（AudioContext 已处于 running） */
+    get ready() {
+      return Boolean(ctx && ctx.state === 'running');
     },
     get lastPacketAt() {
       return lastPacketAt;
