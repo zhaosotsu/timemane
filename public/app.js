@@ -25,6 +25,7 @@ import {
 import { mountLogin } from './js/login.js';
 import { currentAuditionBellId } from './js/audio.js';
 import { runtimeClients, clientKey } from './js/model.js';
+import { LOGO_MARK_SVG } from './js/logo-mark.js';
 
 import * as dashboardPage from './js/pages/dashboard.js';
 import * as schedulesPage from './js/pages/schedules.js';
@@ -47,7 +48,7 @@ const NAV = [
   { id: 'settings', label: '设置', icon: 'settings', page: settingsPage },
 ];
 const PAGE_MAP = new Map(NAV.map((item) => [item.id, item]));
-const APP_VERSION = '1.10.3';
+const APP_VERSION = '1.10.4';
 
 const app = {
   clientId: '',
@@ -69,8 +70,15 @@ const app = {
 
 /* ------------------------------------------------------------------ 启动 */
 
+/** 侧栏品牌标志（由 tools/gen-icons.py 生成的 SVG） */
+function mountBrandMark() {
+  const mark = document.querySelector('.brand-mark');
+  if (mark && !mark.firstChild) mark.innerHTML = LOGO_MARK_SVG;
+}
+
 initUI();
 initTheme();
+mountBrandMark();
 onThemeChange(() => {
   if (app.booted) renderTopbar();
 });

@@ -7,6 +7,7 @@ import { h, storageGet } from './util.js';
 import { icon } from './icons.js';
 import { api, token } from './api.js';
 import { toastError } from './ui.js';
+import { LOGO_FULL_SVG } from './logo-mark.js';
 
 /**
  * 挂载登录页
@@ -82,7 +83,7 @@ export function mountLogin(root, { pinEnabled = true, notice = '', onSuccess }) 
 
   const card = h('div', { class: 'login-card' },
     h('div', { class: 'login-brand' },
-      h('span', { class: 'login-logo' }, icon('bell', 30)),
+      h('span', { class: 'login-logo', html: LOGO_FULL_SVG }),
       h('div', {},
         h('h1', { class: 'login-title', text: 'TimeMane' }),
         h('p', { class: 'login-subtitle', text: '校园铃声中控台' }),

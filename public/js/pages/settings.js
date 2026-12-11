@@ -14,6 +14,7 @@ import {
   copyText,
 } from '../util.js';
 import { icon, platformIconName } from '../icons.js';
+import { LOGO_MARK_SVG } from '../logo-mark.js';
 import { api, token, downloadBackup } from '../api.js';
 import { getState, getRuntime, applySnapshot, store, serverNow, setHealth } from '../store.js';
 import {
@@ -830,7 +831,7 @@ function aboutCard(health) {
     iconName: 'info',
     children: [
       h('div', { class: 'about-brand' },
-        h('span', { class: 'about-logo' }, icon('bell', 22)),
+        h('span', { class: 'about-logo', html: LOGO_MARK_SVG }),
         h('div', {},
           h('strong', { text: 'TimeMane 校园铃声中控台' }),
           h('p', { class: 'muted small', text: `版本 v${health?.version || '1.0.0'} · 纯局域网运行，无云端依赖` }),

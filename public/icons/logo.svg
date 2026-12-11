@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#0a1220"/>
+      <stop offset="1" stop-color="#12304e"/>
+    </linearGradient>
+    <linearGradient id="cy" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2ee6d6"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="am" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffd27f"/>
+      <stop offset="1" stop-color="#f0a83c"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.32" cy="0.22" r="0.75">
+      <stop offset="0" stop-color="#12475c" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#12475c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112.13" fill="url(#bg)"/>
+  <rect width="512" height="512" rx="112.13" fill="url(#glow)"/>
+  <circle cx="256.0" cy="256.0" r="152.064" fill="none" stroke="url(#cy)" stroke-width="17.92"/>
+  <line x1="256.00" y1="112.90" x2="256.00" y2="138.50" stroke="url(#cy)" stroke-width="9.73" stroke-linecap="round" opacity="0.95"/><line x1="327.55" y1="132.07" x2="321.41" y2="142.71" stroke="url(#cy)" stroke-width="5.12" stroke-linecap="round" opacity="0.55"/><line x1="379.93" y1="184.45" x2="369.29" y2="190.59" stroke="url(#cy)" stroke-width="5.12" stroke-linecap="round" opacity="0.55"/><line x1="399.10" y1="256.00" x2="373.50" y2="256.00" stroke="url(#cy)" stroke-width="9.73" stroke-linecap="round" opacity="0.95"/><line x1="379.93" y1="327.55" x2="369.29" y2="321.41" stroke="url(#cy)" stroke-width="5.12" stroke-linecap="round" opacity="0.55"/><line x1="327.55" y1="379.93" x2="321.41" y2="369.29" stroke="url(#cy)" stroke-width="5.12" stroke-linecap="round" opacity="0.55"/><line x1="256.00" y1="399.10" x2="256.00" y2="373.50" stroke="url(#cy)" stroke-width="9.73" stroke-linecap="round" opacity="0.95"/><line x1="184.45" y1="379.93" x2="190.59" y2="369.29" stroke="url(#cy)" stroke-width="5.12" stroke-linecap="round" opacity="0.55"/><line x1="132.07" y1="327.55" x2="142.71" y2="321.41" stroke="url(#cy)" stroke-width="5.12" stroke-linecap="round" opacity="0.55"/><line x1="112.90" y1="256.00" x2="138.50" y2="256.00" stroke="url(#cy)" stroke-width="9.73" stroke-linecap="round" opacity="0.95"/><line x1="132.07" y1="184.45" x2="142.71" y2="190.59" stroke="url(#cy)" stroke-width="5.12" stroke-linecap="round" opacity="0.55"/><line x1="184.45" y1="132.07" x2="190.59" y2="142.71" stroke="url(#cy)" stroke-width="5.12" stroke-linecap="round" opacity="0.55"/>
+  <g fill="url(#am)"><g transform="translate(142.621 301.269) scale(0.055199 -0.055199)"><path d="M1198 430Q1288 340 1378 225Q1392 208 1392 195Q1392 180 1374 162Q1298 86 1240 41Q1223 31 1214 31Q1202 31 1189 49Q899 423 532 686Q634 783 679 823Q693 833 702 833Q709 833 731 819Q936 669 1021 590Q1248 786 1495 1073L632 1069Q407 1069 251 1054Q221 1054 215 1091Q196 1200 190 1310Q329 1296 636 1296H1476Q1606 1296 1646 1315Q1663 1325 1675 1325Q1693 1325 1709 1309Q1793 1234 1857 1145Q1873 1118 1873 1100Q1873 1074 1846 1057Q1769 1001 1748 979Q1474 676 1198 430Z"/><g transform="translate(2048 0)"><path d="M1144 707V272L1150 -96Q1150 -123 1111 -123Q1069 -126 1023 -126Q977 -126 935 -123Q896 -123 896 -94L906 270V535Q638 339 343 192Q322 182 308 182Q287 182 267 205Q178 298 103 330Q489 506 762 698Q1000 867 1160 1030L687 1020Q535 1014 416 1006Q388 1006 382 1045Q371 1093 359 1245Q503 1229 610 1229Q632 1229 644 1229L1238 1235Q1335 1235 1384 1258Q1400 1266 1414 1266Q1433 1266 1449 1250Q1483 1222 1551 1129Q1564 1110 1564 1094Q1564 1069 1533 1057Q1499 1041 1468 1010Q1304 843 1144 707ZM713 1507Q734 1540 773 1608Q801 1656 811 1671Q825 1692 841 1692Q846 1692 854 1690Q1064 1628 1288 1511Q1311 1499 1311 1489Q1311 1479 1303 1468Q1259 1380 1219 1317Q1207 1296 1192 1296Q1181 1296 1170 1304Q967 1430 713 1507ZM1248 588Q1324 699 1364 746Q1375 760 1385 760Q1390 760 1405 754Q1638 659 1851 504Q1870 492 1870 480Q1870 469 1862 455Q1797 350 1761 307Q1748 291 1737 291Q1729 291 1708 305Q1530 449 1248 588Z"/></g></g></g>
+</svg>

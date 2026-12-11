@@ -26,3 +26,8 @@ screenshots/*.png
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Python 构建脚本缓存
+__pycache__/
+*.pyc
+

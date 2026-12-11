@@ -1283,10 +1283,8 @@ input[type="number"].input {
   justify-content: center;
   width: 58px;
   height: 58px;
+  flex: none;
   border-radius: 17px;
-  color: var(--on-accent);
-  background: linear-gradient(160deg, #22d3ee, #0891b2);
-  box-shadow: 0 14px 32px -14px rgba(34, 211, 238, 0.7);
 }
 .login-title {
   font-size: 24px;
@@ -1421,9 +1419,13 @@ input[type="number"].input {
   height: 42px;
   flex: none;
   border-radius: 13px;
-  color: var(--on-accent);
-  background: linear-gradient(160deg, #22d3ee, #0891b2);
-  box-shadow: 0 10px 24px -12px rgba(34, 211, 238, 0.7);
+}
+.brand-mark svg,
+.login-logo svg,
+.about-logo svg {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 .brand-text {
   display: flex;
@@ -3220,9 +3222,6 @@ input[type="number"].input {
   width: 46px;
   height: 46px;
   flex: none;
-  border-radius: 13px;
-  background: rgba(34, 211, 238, 0.1);
-  color: var(--cyan);
 }
 .about-list {
   display: flex;

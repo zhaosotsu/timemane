@@ -5,7 +5,7 @@
  * - 静态资源网络优先，失败回退缓存；版本号变更时清理旧缓存
  */
 
-const VERSION = '1.10.3';
+const VERSION = '1.10.4';
 const SHELL_CACHE = `tm-shell-v${VERSION}`;
 const PAGE_CACHE = `tm-page-v${VERSION}`;
 
@@ -29,6 +29,7 @@ const SHELL_ASSETS = [
   '/js/presence.js',
   '/js/sse.js',
   '/js/login.js',
+  '/js/logo-mark.js',
   '/js/pages/dashboard.js',
   '/js/pages/schedules.js',
   '/js/pages/bells.js',
