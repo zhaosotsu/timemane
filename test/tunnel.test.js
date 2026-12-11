@@ -133,6 +133,13 @@ test('配置：非法值拒绝、token 不回显、落盘可重读', () => {
   assert.equal(initial.state, 'idle');
   assert.equal(initial.mode, 'named');
   assert.equal(initial.config.hasToken, false);
+  assert.equal(initial.config.autoStart, false);
+
+  // autoStart 校验与持久化
+  assert.equal(manager.updateConfig({ autoStart: 'yes' }).code, 'INVALID_FIELD');
+  const autoSaved = manager.updateConfig({ autoStart: true });
+  assert.equal(autoSaved.ok, true);
+  assert.equal(autoSaved.status.config.autoStart, true);
 
   assert.equal(manager.updateConfig({ mode: 'bogus' }).code, 'INVALID_FIELD');
   assert.equal(manager.updateConfig({ hostname: 'not a domain' }).code, 'INVALID_FIELD');
@@ -158,6 +165,7 @@ test('配置：非法值拒绝、token 不回显、落盘可重读', () => {
   });
   assert.equal(reloaded.getConfig().token, 'secret-token');
   assert.equal(reloaded.getConfig().hostname, 'bell.example.com');
+  assert.equal(reloaded.getConfig().autoStart, true);
   reloaded.close();
   manager.close();
 });

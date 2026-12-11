@@ -128,8 +128,8 @@
 
 | 方法 | 路径 | 用途 | 鉴权 |
 | --- | --- | --- | --- |
-| GET | `/api/tunnel` | 远程访问状态：`{ supported, binaryInstalled, binaryPath, pinRequired, state, running, mode, url, startedAt, lastError, logTail, config:{mode,hostname,hasToken} }`；`state` 为 `idle\|starting\|running\|stopping\|error`；`logTail` 中 token 已打码为 `***` | 需 |
-| PATCH | `/api/tunnel/settings` | `{ mode?, hostname?, token? }`：`mode` 为 `"named"\|"quick"`；`hostname` 仅字母数字点横线（如 `bell.example.com`）；`token` 空字符串=不修改，长度 ≤512；返回 `{ ok:true, ...状态字段 }` | 需 |
+| GET | `/api/tunnel` | 远程访问状态：`{ supported, binaryInstalled, binaryPath, pinRequired, state, running, mode, url, startedAt, lastError, logTail, config:{mode,hostname,hasToken,autoStart} }`；`state` 为 `idle\|starting\|running\|stopping\|error`；`logTail` 中 token 已打码为 `***` | 需 |
+| PATCH | `/api/tunnel/settings` | `{ mode?, hostname?, token?, autoStart? }`：`mode` 为 `"named"\|"quick"`；`hostname` 仅字母数字点横线（如 `bell.example.com`）；`token` 空字符串=不修改，长度 ≤512；`autoStart` 为布尔值（服务器重启后自动拉起隧道，仍需已启用 PIN）；返回 `{ ok:true, ...状态字段 }` | 需 |
 | POST | `/api/tunnel/start` | 启动隧道（固定域名需已保存 hostname+token）；返回状态结构；未启用 PIN → `409 PIN_REQUIRED`；未安装 cloudflared → `409 CLOUDFLARED_MISSING`；缺 token/hostname → `400`；30 秒未就绪 → `504 TUNNEL_START_TIMEOUT` | 需 |
 | POST | `/api/tunnel/stop` | 停止隧道，返回状态结构 | 需 |
 | POST | `/api/tunnel/install` | 下载 cloudflared 到 `data/bin/`，返回 `{ ok, path, bytes }`；平台不支持 → `409 TUNNEL_UNSUPPORTED`；下载失败 → `502 TUNNEL_DOWNLOAD_FAILED` | 需 |

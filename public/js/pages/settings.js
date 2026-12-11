@@ -1408,6 +1408,13 @@ function tunnelConfigSection(ctx) {
   modeSelect.addEventListener('change', updateVisibility);
   updateVisibility();
 
+  const autoStartSwitch = switchField({
+    label: '随服务器自动启动',
+    desc: '服务器重启后自动重建隧道（快速隧道的地址会变，需回本页查看新地址）；不勾选则每次手动点「启动隧道」',
+    checked: Boolean(config.autoStart),
+  });
+  autoStartSwitch.dataset.testid = 'tunnel-autostart';
+
   const saveBtn = h('button', {
     class: 'btn btn-primary btn-sm',
     type: 'button',
@@ -1417,6 +1424,7 @@ function tunnelConfigSection(ctx) {
     modeSelect,
     hostnameInput,
     tokenInput,
+    autoStartSwitch,
     saveBtn,
   }));
 
@@ -1425,6 +1433,7 @@ function tunnelConfigSection(ctx) {
     formRow({ label: '模式', control: modeSelect }),
     hostnameField,
     tokenField,
+    h('div', { class: 'switch-list' }, autoStartSwitch),
     h('div', { class: 'card-actions right' }, saveBtn),
   );
 }
@@ -1598,7 +1607,7 @@ function paintTunnelStatus() {
     h('span', {
       text: `当前配置：${config.mode === 'quick'
         ? '快速隧道（地址每次启动都会变化）'
-        : `固定域名${config.hostname ? ` · ${config.hostname}` : '（尚未填写域名）'}`}`,
+        : `固定域名${config.hostname ? ` · ${config.hostname}` : '（尚未填写域名）'}`}${config.autoStart ? ' · 随服务器自动启动' : ''}`,
     }),
   ));
 
@@ -1764,7 +1773,7 @@ async function saveTunnelConfig(ctx, refs) {
     }
   }
 
-  const patch = { mode };
+  const patch = { mode, autoStart: Boolean(refs.autoStartSwitch?.querySelector('input')?.checked) };
   if (mode === 'named') patch.hostname = hostname;
   if (tokenValue) patch.token = tokenValue;
 

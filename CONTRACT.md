@@ -215,7 +215,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 - `runtime.speakersStatus`：`{ "spk-x": { "online": true, "checkedAt": ISO, "detail": "ok", "transport": "STOPPED" } }`。
 - 服务器启动时：`playing = null`、`speakersStatus = {}`、`fired` 保留最近 7 天。
 - 日志写入同时推送 SSE。
-- `data/tunnel.json`（远程访问配置，独立于 state，不进入备份）：`{ "mode": "named"|"quick", "hostname": "bell.example.com", "token": "..." }`；文件权限 0600，token 仅存本机、不进入 `state.json`、不进入 `/api/backup` 导出、任何接口只返回 `hasToken`（不回显明文）；未启用 PIN 时禁止启动隧道。
+- `data/tunnel.json`（远程访问配置，独立于 state，不进入备份）：`{ "mode": "named"|"quick", "hostname": "bell.example.com", "token": "...", "autoStart": false }`；文件权限 0600，token 仅存本机、不进入 `state.json`、不进入 `/api/backup` 导出、任何接口只返回 `hasToken`（不回显明文）；未启用 PIN 时禁止启动隧道（`PIN_REQUIRED`）；`autoStart: true` 表示服务器启动时自动拉起隧道（仍需已启用 PIN，否则跳过并记日志；快速隧道地址每次启动会变）。
 
 ### 5.2 日历语义
 
@@ -289,7 +289,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | POST | `/api/ai/apply` | `{ operations }` 应用预览过的操作（支持撤销最近一次） | `{ state, runtime, ok, changed, summary, diff, warnings }` |
 | POST | `/api/ai/undo` | 撤销最近一次 AI 处理 | `{ state, runtime, ok, message }` |
 | GET | `/api/tunnel` | 远程访问状态（token 只返回 `hasToken`，`logTail` 已打码）：`{ supported, binaryInstalled, binaryPath, pinRequired, state, running, mode, url, startedAt, lastError, logTail, config:{mode,hostname,hasToken} }` | 同左 |
-| PATCH | `/api/tunnel/settings` | `{ mode?, hostname?, token? }`；`mode: "named"\|"quick"`；`hostname` 仅字母数字点横线；`token` 空串=不修改（≤512） | `{ ok:true, ...状态字段（含 config） }` |
+| PATCH | `/api/tunnel/settings` | `{ mode?, hostname?, token?, autoStart? }`；`mode: "named"\|"quick"`；`hostname` 仅字母数字点横线；`token` 空串=不修改（≤512）；`autoStart` 布尔（重启自动拉起） | `{ ok:true, ...状态字段（含 config） }` |
 | POST | `/api/tunnel/start` | 启动隧道（固定域名需已保存 hostname+token）；必须已启用 PIN；30 秒未就绪超时；返回状态结构 | `{ ok:true, status }`；`409 PIN_REQUIRED` / `409 CLOUDFLARED_MISSING` / `400 TUNNEL_TOKEN_MISSING` / `400 TUNNEL_HOSTNAME_MISSING` / `504 TUNNEL_START_TIMEOUT` |
 | POST | `/api/tunnel/stop` | 停止隧道 | `{ ok:true, status }` |
 | POST | `/api/tunnel/install` | 下载 cloudflared 到 `data/bin/` | `{ ok:true, path, bytes }`；`409 TUNNEL_UNSUPPORTED` / `502 TUNNEL_DOWNLOAD_FAILED` |

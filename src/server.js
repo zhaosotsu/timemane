@@ -274,17 +274,46 @@ export async function createServer({
     getPort: () => serverInfo.port || Number(port) || 8787,
     isPinEnabled: () => Boolean(store.state?.settings?.pinHash),
     onEvent: (type, info) => {
-      if (closed || type !== 'error') return;
+      if (closed) return;
+      const message = String(info?.message || '').trim();
       try {
-        addLog(store, {
-          type: 'system',
-          level: 'warn',
-          result: 'fail',
-          title: '远程访问异常',
-          detail: String(info?.message || 'cloudflared 隧道异常').slice(0, 300),
-          source: 'system',
-        });
-        store.commit({ reason: 'mutation' });
+        if (type === 'start') {
+          console.log(`[TimeMane] 远程访问已就绪：${info?.url || '(地址未知)'}（手机流量可打开，登录需 PIN）`);
+          addLog(store, {
+            type: 'system',
+            level: 'info',
+            result: 'ok',
+            title: '远程访问已就绪',
+            detail: `隧道地址：${info?.url || '(地址未知)'}`,
+            source: 'system',
+          });
+          store.commit({ reason: 'mutation' });
+          return;
+        }
+        if (type === 'stop') {
+          addLog(store, {
+            type: 'system',
+            level: 'info',
+            result: 'ok',
+            title: '远程访问已停止',
+            detail: 'cloudflared 隧道已停止',
+            source: 'system',
+          });
+          store.commit({ reason: 'mutation' });
+          return;
+        }
+        if (type === 'error') {
+          console.warn(`[TimeMane] 远程访问异常：${message}`);
+          addLog(store, {
+            type: 'system',
+            level: 'warn',
+            result: 'fail',
+            title: '远程访问异常',
+            detail: message.slice(0, 300) || 'cloudflared 隧道异常',
+            source: 'system',
+          });
+          store.commit({ reason: 'mutation' });
+        }
       } catch {
         /* 忽略 */
       }
@@ -578,6 +607,40 @@ export async function createServer({
   if (!serverInfo.httpsReady) serverInfo.httpsReady = false;
 
   api.startScheduler({ tickMs });
+
+  // 远程访问：配置里勾选了「随服务器自动启动」时自动拉起隧道（必须先启用 PIN，否则为安全跳过多）
+  try {
+    if (tunnel.getConfig().autoStart) {
+      if (!store.state?.settings?.pinHash) {
+        console.warn('[TimeMane] 远程访问未自动启动：已勾选自动启动但尚未启用 PIN');
+        addLog(store, {
+          type: 'system',
+          level: 'warn',
+          result: 'fail',
+          title: '远程访问未自动启动',
+          detail: '已勾选「随服务器自动启动」，但尚未启用 PIN；为安全起见已跳过',
+          source: 'system',
+        });
+        store.commit({ reason: 'mutation' });
+      } else {
+        const started = tunnel.start();
+        if (!started.ok) {
+          console.warn(`[TimeMane] 远程访问自动启动失败：${started.message || started.code || ''}`);
+          addLog(store, {
+            type: 'system',
+            level: 'warn',
+            result: 'fail',
+            title: '远程访问自动启动失败',
+            detail: String(started.message || started.code || '未知原因').slice(0, 300),
+            source: 'system',
+          });
+          store.commit({ reason: 'mutation' });
+        }
+      }
+    }
+  } catch (error) {
+    console.error('[TimeMane] 远程访问自动启动异常：', error?.message || error);
+  }
 
   // 启动后自动发现一次音箱（settings.autoDiscover；测试/嵌入可传 autoDiscover:false 关闭）
   if (autoDiscover !== false && store.state.settings.autoDiscover !== false) {

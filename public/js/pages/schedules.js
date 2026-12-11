@@ -1394,15 +1394,15 @@ function aiAdjustCard(state, ctx) {
       notReadyNote,
       h('div', { class: 'ai-actions' },
         parseBtn,
-        h('span', { class: 'ai-hint muted small', text: aiHintText(settings, aiStatusCache) }),
-        h('span', { class: 'toolbar-spacer' }),
         undoBtn,
+        h('span', { class: 'toolbar-spacer' }),
         h('button', {
           class: 'link-btn',
           type: 'button',
           onClick: () => ctx.navigate('settings'),
         }, '去设置 AI 接口'),
       ),
+      h('p', { class: 'ai-hint muted small', text: aiHintText(settings, aiStatusCache) }),
       aiResultSection(state, ctx),
     ],
   });

@@ -192,7 +192,7 @@ export function createTunnelManager({
   /* ---------------- 配置 ---------------- */
 
   function loadConfig() {
-    const fallback = { mode: TUNNEL_DEFAULT_MODE, hostname: '', token: '' };
+    const fallback = { mode: TUNNEL_DEFAULT_MODE, hostname: '', token: '', autoStart: false };
     let raw;
     try {
       raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -203,14 +203,20 @@ export function createTunnelManager({
     const mode = TUNNEL_MODES.includes(raw.mode) ? raw.mode : fallback.mode;
     const hostname = normalizeTunnelHostname(raw.hostname).hostname || '';
     const token = typeof raw.token === 'string' ? raw.token.trim().slice(0, MAX_TOKEN_LEN) : '';
-    return { mode, hostname, token };
+    const autoStart = raw.autoStart === true;
+    return { mode, hostname, token, autoStart };
   }
 
   function writeConfig() {
     try {
       fs.mkdirSync(path.dirname(configPath), { recursive: true });
       const tmp = `${configPath}.tmp`;
-      const payload = JSON.stringify({ mode: config.mode, hostname: config.hostname, token: config.token }, null, 2);
+      const payload = JSON.stringify({
+        mode: config.mode,
+        hostname: config.hostname,
+        token: config.token,
+        autoStart: Boolean(config.autoStart),
+      }, null, 2);
       fs.writeFileSync(tmp, `${payload}\n`, { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmp, configPath);
     } catch (error) {
@@ -585,13 +591,22 @@ export function createTunnelManager({
       if (token.length > MAX_TOKEN_LEN) return fail('INVALID_FIELD', '令牌长度不能超过 512 个字符', 400);
       if (token) next.token = token;
     }
+    if (Object.prototype.hasOwnProperty.call(patch, 'autoStart')) {
+      if (typeof patch.autoStart !== 'boolean') return fail('INVALID_FIELD', 'autoStart 必须是布尔值', 400);
+      next.autoStart = patch.autoStart;
+    }
     config = next;
     writeConfig();
     return { ok: true, config: publicConfig(), status: status() };
   }
 
   function publicConfig() {
-    return { mode: config.mode, hostname: config.hostname, hasToken: Boolean(config.token) };
+    return {
+      mode: config.mode,
+      hostname: config.hostname,
+      hasToken: Boolean(config.token),
+      autoStart: Boolean(config.autoStart),
+    };
   }
 
   function status() {
