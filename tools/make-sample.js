@@ -17,6 +17,8 @@ import { nextOccurrences, todayPlan } from '../src/core/scheduler.js';
 
 const { bells } = loadBellCatalog();
 
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8'));
+
 const state = createState(bells);
 state.settings.schoolName = '晨光实验学校';
 state.settings.defaultVolume = 62;
@@ -75,17 +77,8 @@ state.calendar = {
   termEnd: '2027-01-20',
   overrides: [
     { date: '2026-05-01', kind: 'holiday', name: '劳动节', skip: [], extra: [] },
-    { date: '2026-02-22', kind: 'workday', name: '春节调休上班', skip: [], extra: [] },
-    {
-      date: '2026-12-11',
-      kind: 'custom',
-      name: '学校运动会',
-      skip: [state.schedules[3]?.id].filter(Boolean),
-      extra: [
-        { time: '08:30', bellId: 'builtin-pre', name: '运动会集合', volume: 75, targets: ['all'] },
-        { time: '09:00', bellId: 'builtin-assembly', name: '运动会开始', volume: 80, targets: ['all'] },
-      ],
-    },
+    { date: '2026-12-25', kind: 'holiday', name: '校庆', skip: [], extra: [] },
+    { date: '2027-01-01', kind: 'holiday', name: '元旦', skip: [], extra: [] },
   ],
 };
 
@@ -146,7 +139,7 @@ fs.writeFileSync(path.join(outDir, 'state.sample.json'), `${JSON.stringify(norma
 const now = new Date();
 const runtime = {
   server: {
-    version: '1.0.0',
+    version: pkg.version,
     node: process.version,
     platform: process.platform,
     port: 8787,
