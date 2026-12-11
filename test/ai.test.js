@@ -15,7 +15,7 @@ import {
   previewOperations,
   validateOperations,
 } from '../src/ai/operations.js';
-import { SYSTEM_PROMPT, buildStateSummary, createAiService } from '../src/ai/service.js';
+import { SYSTEM_PROMPT, buildStateSummary, createAiService, describeAiError } from '../src/ai/service.js';
 
 /* ------------------------------------------------------------------ */
 /* 测试夹具                                                            */
@@ -583,7 +583,7 @@ test('service：test() 无 Key / 有 Key 两条路径', async () => {
 
   const noKey = await service.test();
   assert.equal(noKey.ok, false);
-  assert.equal(noKey.message, '未配置 API Key');
+  assert.match(noKey.message, /未配置 API Key/);
 
   const capture = {};
   const fetchImpl = fakeJsonFetch({ choices: [{ message: { content: 'pong' } }] }, capture);
@@ -594,6 +594,53 @@ test('service：test() 无 Key / 有 Key 两条路径', async () => {
   assert.equal(capture.body.messages.length, 1);
   assert.equal(capture.body.messages[0].content, 'ping');
   assert.equal(capture.body.max_tokens, 1);
+});
+
+test('service：test() 支持临时覆盖 baseUrl/model/apiKey，且不落盘', async () => {
+  const store = createFakeStore(createState());
+  const dataDir = makeDataDir(test);
+  const capture = {};
+  const fetchImpl = fakeJsonFetch({ choices: [{ message: { content: 'pong' } }] }, capture);
+  const service = createAiService({ store, dataDir, fetchImpl, logger: silentLogger() });
+
+  const result = await service.test({
+    baseUrl: 'https://example.test/v1',
+    model: 'demo-model',
+    apiKey: 'sk-temp-only',
+  });
+  assert.equal(result.ok, true);
+  assert.match(result.message, /demo-model/);
+  assert.equal(capture.url, 'https://example.test/v1/chat/completions');
+  assert.equal(capture.body.model, 'demo-model');
+  assert.equal(capture.init.headers.Authorization, 'Bearer sk-temp-only');
+
+  // 临时测试不落盘
+  const aiFile = path.join(dataDir, 'ai.json');
+  const raw = fs.existsSync(aiFile) ? fs.readFileSync(aiFile, 'utf8') : '';
+  assert.equal(raw.includes('sk-temp-only'), false);
+  assert.equal(service.status().hasKey, false);
+});
+
+test('service：describeAiError 把常见错误翻译成中文提示', () => {
+  assert.match(describeAiError('HTTP 401'), /API Key 无效或已过期/);
+  assert.match(describeAiError('HTTP 402'), /余额不足/);
+  assert.match(describeAiError('HTTP 403'), /拒绝访问/);
+  assert.match(describeAiError('HTTP 404'), /Base URL/);
+  assert.match(describeAiError('HTTP 429'), /限流/);
+  assert.match(describeAiError('请求超时（25 秒）'), /超时/);
+  assert.equal(describeAiError(''), '未知错误');
+});
+
+test('service：大模型 401 时回退本地规则并给出可读原因', async () => {
+  const store = createFakeStore(createState());
+  const dataDir = makeDataDir(test);
+  const fetchImpl = async () => ({ ok: false, status: 401, async json() { return {}; } });
+  const service = createAiService({ store, dataDir, fetchImpl, logger: silentLogger() });
+  service.updateSettings({ apiKey: 'sk-bad', enabled: true });
+
+  const result = await service.parse('所有铃声顺延 5 分钟');
+  assert.equal(result.source, 'local');
+  assert.ok(result.warnings.some((line) => /API Key 无效或已过期/.test(line)));
 });
 
 test('service：buildStateSummary 含日程与正式铃信息', () => {

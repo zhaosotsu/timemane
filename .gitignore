@@ -8,6 +8,8 @@ data/state.json.bak
 data/secret.txt
 data/xiaomi-tts.json
 data/ai.json
+data/tunnel.json
+data/bin/
 data/bells/uploads/*
 !data/bells/uploads/.gitkeep
 data/*.log

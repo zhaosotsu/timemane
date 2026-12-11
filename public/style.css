@@ -5529,6 +5529,19 @@ input[type="number"].input {
   background: rgba(248, 113, 113, 0.08);
   color: var(--red-text);
 }
+/* 设置页：AI 卡片里的服务商预设与底部「去提问」 */
+.ai-presets {
+  margin: 2px 0 4px;
+}
+.ai-settings-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
 
 /* ------------------------------------------------------------ 响应式 */
 

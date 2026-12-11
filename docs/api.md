@@ -115,7 +115,7 @@
 | --- | --- | --- | --- |
 | GET | `/api/ai/status` | AI 状态：`{ enabled, configured, hasKey, baseUrl, model, filePath }`（永远不返回 Key） | 需 |
 | PATCH | `/api/ai/settings` | `{ enabled?, baseUrl?, model?, apiKey? }`；`apiKey: ""` 清除；Key 存 `data/ai.json` | 需 |
-| POST | `/api/ai/test` | 测试大模型连通性 | 需 |
+| POST | `/api/ai/test` | 测试大模型连通性；可选 body `{ baseUrl?, model?, apiKey? }` 覆盖本次测试值（**不落盘**，方便未保存先试） | 需 |
 | POST | `/api/ai/parse` | `{ instruction }`（≤500 字）→ `{ source: "llm"\|"local", ok, summary, operations, warnings }` | 需 |
 | POST | `/api/ai/apply` | `{ operations }` 应用变更（先预览再应用，可撤销） | 需 |
 | POST | `/api/ai/undo` | 撤销最近一次 AI 变更 | 需 |

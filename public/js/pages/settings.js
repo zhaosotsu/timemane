@@ -999,28 +999,47 @@ function formalBellCard(settings, ctx) {
    AI 调整课表（v1.9）
    ========================================================================== */
 
-function ensureAiStatus(ctx) {
-  if (aiStatusCache || aiStatusRequested || aiStatusFailed) return;
+/** AI 状态缓存的刷新间隔（跨页面/长时间停留后自动更新） */
+let aiStatusFetchedAt = 0;
+const AI_STATUS_TTL_MS = 20000;
+
+function ensureAiStatus(ctx, { force = false } = {}) {
+  if (aiStatusRequested) return;
+  if (!force) {
+    if (aiStatusFailed) return;
+    if (aiStatusCache && Date.now() - aiStatusFetchedAt < AI_STATUS_TTL_MS) return;
+  }
   aiStatusRequested = true;
   api.aiStatus()
     .then((data) => {
       aiStatusCache = data || null;
+      aiStatusFetchedAt = Date.now();
       aiStatusRequested = false;
+      aiStatusFailed = false;
       ctx.rerender();
     })
     .catch(() => {
       aiStatusRequested = false;
       aiStatusFailed = true;
+      ctx.rerender();
     });
 }
 
 async function refreshAiStatus() {
   try {
     aiStatusCache = await api.aiStatus();
+    aiStatusFetchedAt = Date.now();
     aiStatusFailed = false;
   } catch {
     aiStatusFailed = true;
   }
+}
+
+/** 状态请求失败后的「重试」按钮处理 */
+function retryAiStatus(ctx) {
+  aiStatusFailed = false;
+  aiStatusRequested = false;
+  ensureAiStatus(ctx, { force: true });
 }
 
 function aiStatusView(status) {
@@ -1039,6 +1058,14 @@ function aiStatusView(status) {
   return { tone: 'ok', iconName: 'ok', text: `已就绪：${status.model}${status.baseUrl ? ` · ${status.baseUrl}` : ''}` };
 }
 
+/** 常见 OpenAI 兼容接口预设（点一下填 Base URL + 模型名） */
+const AI_PROVIDER_PRESETS = [
+  { label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
+  { label: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus' },
+  { label: 'Kimi', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-8k' },
+  { label: '本地 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b' },
+];
+
 function aiSettingsCard(settings, ctx) {
   ensureAiStatus(ctx);
   const ai = settings.ai || {};
@@ -1047,10 +1074,11 @@ function aiSettingsCard(settings, ctx) {
   const enabled = ai.enabled === true;
   const baseUrl = ai.baseUrl || status?.baseUrl || 'https://api.deepseek.com';
   const model = ai.model || status?.model || 'deepseek-chat';
+  const ready = Boolean(status?.enabled && status?.hasKey);
 
   const enableSwitch = switchField({
     label: '启用 AI 解析',
-    desc: '关闭时「AI 调整课表」会自动回退到本地规则（不联网）',
+    desc: '关闭时「AI 调整课表」会自动回退到本地规则（不联网）；填写 Key 后保存会自动启用',
     checked: enabled,
   });
 
@@ -1060,6 +1088,7 @@ function aiSettingsCard(settings, ctx) {
     value: baseUrl,
     placeholder: 'https://api.deepseek.com',
     autocomplete: 'off',
+    dataset: { testid: 'ai-base-url' },
   });
   const modelInput = h('input', {
     class: 'input',
@@ -1067,29 +1096,75 @@ function aiSettingsCard(settings, ctx) {
     value: model,
     placeholder: 'deepseek-chat',
     autocomplete: 'off',
+    dataset: { testid: 'ai-model' },
   });
   const keyInput = h('input', {
     class: 'input',
     type: 'password',
     value: '',
-    placeholder: hasKey ? '已配置（留空表示不修改）' : '未配置，留空将使用本地规则',
+    placeholder: hasKey ? '已配置（留空表示不修改）' : '粘贴 API Key（只保存在服务器）',
     autocomplete: 'new-password',
+    dataset: { testid: 'ai-api-key' },
+  });
+
+  const presetChips = h('div', { class: 'quick-chips ai-presets' },
+    h('span', { class: 'ai-examples-label', text: '快速填充：' }),
+    AI_PROVIDER_PRESETS.map((preset) => h('button', {
+      class: 'quick-chip',
+      type: 'button',
+      dataset: { testid: 'ai-preset' },
+      onClick: () => {
+        baseUrlInput.value = preset.baseUrl;
+        modelInput.value = preset.model;
+        baseUrlInput.focus();
+      },
+    }, preset.label)),
+  );
+
+  const keyToggleBtn = h('button', {
+    class: 'btn btn-ghost btn-sm',
+    type: 'button',
+    dataset: { testid: 'ai-key-toggle' },
+  }, '显示');
+  keyToggleBtn.addEventListener('click', () => {
+    const show = keyInput.type === 'password';
+    keyInput.type = show ? 'text' : 'password';
+    keyToggleBtn.textContent = show ? '隐藏' : '显示';
   });
 
   const statusView = aiStatusView(status);
-  const statusLine = h('div', { class: `ai-status-line is-${statusView.tone}` },
+  const statusLine = h('div', { class: `ai-status-line is-${statusView.tone}`, dataset: { testid: 'ai-status-line' } },
     icon(statusView.iconName, 15),
     h('span', { text: statusView.text }),
   );
 
-  const saveBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存 AI 设置');
+  const saveBtn = h('button', {
+    class: 'btn btn-primary btn-sm',
+    type: 'button',
+    dataset: { testid: 'ai-save' },
+  }, icon('check', 15), '保存并启用');
   saveBtn.addEventListener('click', async () => {
-    const patch = {
-      enabled: enableSwitch.querySelector('input').checked,
-      baseUrl: baseUrlInput.value.trim(),
-      model: modelInput.value.trim(),
-    };
     const apiKey = keyInput.value.trim();
+    const nextBaseUrl = baseUrlInput.value.trim();
+    const nextModel = modelInput.value.trim();
+    // 填了 Key 就默认启用，避免「保存了 Key 却没启用」导致提问仍走本地规则
+    const wantEnabled = Boolean(enableSwitch.querySelector('input').checked) || Boolean(apiKey);
+    if (!/^https?:\/\//i.test(nextBaseUrl)) {
+      toast('Base URL 需要以 http:// 或 https:// 开头', { type: 'warn' });
+      baseUrlInput.focus();
+      return;
+    }
+    if (!nextModel) {
+      toast('请填写模型名，例如 deepseek-chat', { type: 'warn' });
+      modelInput.focus();
+      return;
+    }
+    if (!hasKey && !apiKey && wantEnabled) {
+      toast('要启用 AI 请先填写 API Key', { type: 'warn' });
+      keyInput.focus();
+      return;
+    }
+    const patch = { enabled: wantEnabled, baseUrl: nextBaseUrl, model: nextModel };
     if (apiKey) patch.apiKey = apiKey;
     setBusy(saveBtn, true);
     try {
@@ -1097,7 +1172,14 @@ function aiSettingsCard(settings, ctx) {
       if (res && res.state) applySnapshot(res, 'mutation');
       aiTestResult = null;
       await refreshAiStatus();
-      toast('AI 设置已保存', { type: 'success' });
+      const saved = res?.ai || aiStatusCache || {};
+      if (saved.hasKey && saved.enabled) {
+        toast(apiKey ? '已保存并启用 AI：去作息表输入一句话试试' : '已保存并启用 AI 解析', { type: 'success' });
+      } else if (saved.hasKey) {
+        toast('已保存 Key，但 AI 解析未启用（当前用本地规则）', { type: 'warn' });
+      } else {
+        toast('已保存设置；没有 Key 时用本地规则解析（不联网）', { type: 'warn' });
+      }
       ctx.rerender();
     } catch (error) {
       toastError(error);
@@ -1106,18 +1188,27 @@ function aiSettingsCard(settings, ctx) {
     }
   });
 
-  const testBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('discover', 15), '测试连接');
+  const testBtn = h('button', {
+    class: 'btn btn-ghost btn-sm',
+    type: 'button',
+    dataset: { testid: 'ai-test' },
+  }, icon('discover', 15), '测试连接');
   testBtn.addEventListener('click', async () => {
     const apiKey = keyInput.value.trim();
     if (!hasKey && !apiKey) {
-      toast('请先填写 API Key 并保存，再测试连接', { type: 'warn' });
+      toast('请先填写 API Key，再测试连接', { type: 'warn' });
       keyInput.focus();
       return;
     }
+    const overrides = {
+      baseUrl: baseUrlInput.value.trim(),
+      model: modelInput.value.trim(),
+    };
+    if (apiKey) overrides.apiKey = apiKey;
     setBusy(testBtn, true);
     aiTestResult = null;
     try {
-      const res = await api.aiTest();
+      const res = await api.aiTest(overrides);
       const ok = !(res && res.ok === false);
       aiTestResult = {
         ok,
@@ -1125,8 +1216,9 @@ function aiSettingsCard(settings, ctx) {
       };
       toast(ok ? '连接测试成功' : '连接测试失败', {
         type: ok ? 'success' : 'error',
-        detail: ok ? '' : aiTestResult.message,
+        detail: ok ? (apiKey ? '记得点「保存并启用」让配置生效' : '') : aiTestResult.message,
       });
+      if (ok && !apiKey) await refreshAiStatus();
     } catch (error) {
       aiTestResult = { ok: false, message: error?.message || '测试失败' };
       toastError(error);
@@ -1160,28 +1252,54 @@ function aiSettingsCard(settings, ctx) {
     }
   });
 
+  const goSchedulesBtn = h('button', {
+    class: 'btn btn-ghost btn-sm',
+    type: 'button',
+    dataset: { testid: 'ai-goto-schedules' },
+  }, icon('schedule', 15), '去作息表提问');
+  goSchedulesBtn.addEventListener('click', () => ctx.navigate('schedules'));
+
+  const retryBtn = aiStatusFailed ? (() => {
+    const btn = h('button', {
+      class: 'btn btn-ghost btn-sm',
+      type: 'button',
+      dataset: { testid: 'ai-status-retry' },
+    }, icon('refresh', 15), '重新读取 AI 状态');
+    btn.addEventListener('click', () => retryAiStatus(ctx));
+    return btn;
+  })() : null;
+
   return card({
     title: 'AI 调整课表',
     desc: '配置 OpenAI 兼容接口，用一句话改课表（Key 只保存在服务器）',
     iconName: 'edit',
     className: 'ai-settings-card',
-    actions: [badge(status?.configured ? '已配置' : '未配置', status?.configured ? 'ok' : 'neutral')],
+    actions: [badge(
+      ready ? 'AI 已就绪' : (status?.hasKey ? '已保存 · 未启用' : '未配置'),
+      ready ? 'ok' : (status?.hasKey ? 'warn' : 'neutral'),
+    )],
     children: [
+      statusLine,
       h('div', { class: 'switch-list' }, enableSwitch),
+      presetChips,
       h('div', { class: 'form-grid' },
-        formRow({ label: 'Base URL', control: baseUrlInput, hint: 'OpenAI 兼容接口地址，例如 DeepSeek / 通义 / 本地 Ollama' }),
+        formRow({ label: 'Base URL', control: baseUrlInput, hint: 'OpenAI 兼容接口地址，填到 /v1 一级；例如 https://api.deepseek.com 或 https://xxx/v1' }),
         formRow({ label: '模型名', control: modelInput, hint: '例如 deepseek-chat、qwen-plus' }),
         formRow({
           label: 'API Key',
-          control: h('div', { class: 'ai-key-row' }, keyInput, clearKeyBtn),
+          control: h('div', { class: 'ai-key-row' }, keyInput, keyToggleBtn, clearKeyBtn),
           hint: hasKey
             ? '服务器已保存 Key，前端不会拿到明文；留空表示不修改'
             : '未配置时用本地规则解析；Key 只保存在服务器 data/ai.json',
         }),
       ),
-      statusLine,
       h('div', { class: 'card-actions right' }, testBtn, saveBtn),
+      retryBtn ? h('div', { class: 'card-actions right' }, retryBtn) : null,
       h('p', { class: 'muted small', text: '隐私提示：解析指令时会发送到你填写的接口；不填 Key 时用本地规则，不联网。' }),
+      h('div', { class: 'ai-settings-foot' },
+        goSchedulesBtn,
+        h('span', { class: 'muted small', text: ready ? '已就绪：去作息表输入一句话试试' : '保存并启用后，到作息表输入一句话即可' }),
+      ),
     ],
   });
 }

@@ -74,6 +74,21 @@ function normalizeBaseUrl(raw) {
 }
 
 /** 宽松解析模型返回的 JSON（容忍 ```json 包裹与前后废话） */
+/** 把大模型/网络错误翻译成用户能看懂的中文 */
+export function describeAiError(reason) {
+  const text = String(reason || '').trim();
+  if (!text) return '未知错误';
+  if (/HTTP 401/.test(text)) return 'API Key 无效或已过期（HTTP 401），请到接口平台确认 Key';
+  if (/HTTP 402/.test(text)) return '接口账户余额不足（HTTP 402），请充值后重试';
+  if (/HTTP 403/.test(text)) return '接口拒绝访问（HTTP 403），请确认 Key 权限或账户状态';
+  if (/HTTP 404/.test(text)) return '接口地址不对（HTTP 404）：Base URL 一般填到 /v1 一级，例如 https://api.deepseek.com 或 https://xxx/v1';
+  if (/HTTP 429/.test(text)) return '请求太频繁被接口限流（HTTP 429），稍等再试';
+  if (/HTTP 5\d\d/.test(text)) return `接口服务器异常（${text}），稍后重试`;
+  if (/超时/.test(text)) return '接口超时：请检查服务器网络，或换一个更快/国内的接口';
+  if (/fetch failed|ENOTFOUND|ECONNREFUSED|network/i.test(text)) return '连不上接口：请检查 Base URL、服务器网络或本地代理';
+  return text;
+}
+
 function parseJsonLoose(content) {
   if (typeof content !== 'string' || !content.trim()) {
     throw new Error('模型返回内容为空');
@@ -379,7 +394,7 @@ export function createAiService({ store, dataDir, fetchImpl = globalThis.fetch, 
       );
       return { source: 'llm', ok: true, summary, operations, warnings: [] };
     } catch (error) {
-      const reason = error?.message || String(error);
+      const reason = describeAiError(error?.message || String(error));
       logWarn(
         `[AI] parse 来源=llm 失败：${reason}，回退本地解析（耗时=${Date.now() - startedAt}ms）`,
       );
@@ -475,18 +490,26 @@ export function createAiService({ store, dataDir, fetchImpl = globalThis.fetch, 
     return { ok: true, message: '已撤销上一次操作' };
   }
 
-  /** 测试连通性：有 Key 时发一次极小请求 */
-  async function test() {
+  /**
+   * 测试连通性：优先使用请求里临时传入的 baseUrl/model/apiKey（不必先保存），
+   * 未传时用已保存配置。不会持久化任何内容。
+   * @param {{baseUrl?:string, model?:string, apiKey?:string}} [overrides]
+   */
+  async function test(overrides = {}) {
     const current = status();
-    if (!current.hasKey) return { ok: false, message: '未配置 API Key' };
+    const file = readAiFile();
+    const typedKey = typeof overrides.apiKey === 'string' ? overrides.apiKey.trim() : '';
+    const fileKey = typeof file.apiKey === 'string' ? file.apiKey.trim() : '';
+    const apiKey = typedKey || fileKey;
+    if (!apiKey) return { ok: false, message: '未配置 API Key：请填写后保存，或测试时一并填写' };
+    const baseUrl = normalizeBaseUrl(overrides.baseUrl) || current.baseUrl;
+    if (!baseUrl) return { ok: false, message: 'Base URL 格式不对：需要 http:// 或 https:// 开头' };
+    const model = (typeof overrides.model === 'string' && overrides.model.trim() ? overrides.model.trim() : current.model).slice(0, 80);
     try {
-      const file = readAiFile();
-      const apiKey = typeof file.apiKey === 'string' ? file.apiKey.trim() : '';
-      if (!apiKey) return { ok: false, message: '未配置 API Key' };
       const response = await requestChat({
-        baseUrl: current.baseUrl,
+        baseUrl,
         apiKey,
-        model: current.model,
+        model,
         messages: [{ role: 'user', content: 'ping' }],
         timeoutMs: TEST_TIMEOUT_MS,
         extra: { max_tokens: 1 },
@@ -498,9 +521,9 @@ export function createAiService({ store, dataDir, fetchImpl = globalThis.fetch, 
         /* 有些兼容接口在 max_tokens=1 时返回空 body，只要 HTTP 成功即可 */
       }
       logInfo('[AI] 连通性测试成功');
-      return { ok: true, message: `连接成功（${current.model}）` };
+      return { ok: true, message: `连接成功（${model}）`, baseUrl, model };
     } catch (error) {
-      const reason = error?.message || String(error);
+      const reason = describeAiError(error?.message || String(error));
       logWarn(`[AI] 连通性测试失败：${reason}`);
       return { ok: false, message: `连接失败：${reason}` };
     }

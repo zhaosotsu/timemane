@@ -278,7 +278,11 @@ export const api = {
   }),
   aiStatus: () => apiFetch('/api/ai/status'),
   aiUpdateSettings: (patch) => apiFetch('/api/ai/settings', { method: 'PATCH', body: patch }),
-  aiTest: () => apiFetch('/api/ai/test', { method: 'POST', body: {}, timeoutMs: 40000 }),
+  aiTest: (overrides) => apiFetch('/api/ai/test', {
+    method: 'POST',
+    body: overrides && typeof overrides === 'object' ? overrides : {},
+    timeoutMs: 40000,
+  }),
   aiParse: (instruction) => apiFetch('/api/ai/parse', {
     method: 'POST',
     body: { instruction },

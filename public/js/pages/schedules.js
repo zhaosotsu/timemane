@@ -1279,13 +1279,19 @@ function openShiftDialog(ctx) {
    AI 调整课表（解析 → 预览 → 应用 / 撤销）
    ========================================================================== */
 
-/** 读取 AI 服务状态（仅请求一次；失败后不在本页反复重试） */
+/** 读取 AI 服务状态（20 秒内复用缓存；失败后不在本页反复重试） */
+let aiStatusFetchedAt = 0;
+const AI_STATUS_TTL_MS = 20000;
+
 function ensureAiStatus(ctx) {
-  if (aiStatusCache || aiStatusRequested || aiStatusFailed) return;
+  if (aiStatusRequested) return;
+  if (aiStatusFailed) return;
+  if (aiStatusCache && Date.now() - aiStatusFetchedAt < AI_STATUS_TTL_MS) return;
   aiStatusRequested = true;
   api.aiStatus()
     .then((data) => {
       aiStatusCache = data || null;
+      aiStatusFetchedAt = Date.now();
       aiStatusRequested = false;
       ctx.rerender();
     })
@@ -1297,9 +1303,10 @@ function ensureAiStatus(ctx) {
 
 /** AI 配置提示文案 */
 function aiHintText(settings, status) {
-  if (aiStatusFailed) return 'AI 服务状态不可用，解析将使用本地规则（不联网）';
+  if (aiStatusFailed) return 'AI 状态读取失败：解析会回退到本地规则（不联网）';
   if (!status) return '正在读取 AI 配置…';
-  if (!status.enabled || !status.configured) return '未配置大模型，正在用本地规则解析（不联网）';
+  if (!status.enabled) return 'AI 未启用：解析用本地规则（不联网），可在「设置 → AI 调整课表」启用';
+  if (!status.hasKey) return '未填 API Key：解析用本地规则（不联网），可在「设置 → AI 调整课表」填写';
   return `AI 已启用：${status.model || settings.ai?.model || '默认模型'}${status.baseUrl ? ` · ${status.baseUrl}` : ''}`;
 }
 
@@ -1359,6 +1366,17 @@ function aiAdjustCard(state, ctx) {
     }
   });
 
+  textarea.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      parseBtn.click();
+    }
+  });
+
+  const notReadyNote = aiStatusCache && (!aiStatusCache.enabled || !aiStatusCache.hasKey)
+    ? aiBanner('info', '当前未启用大模型：点「解析」会用本地规则（不联网、免费）。要接 DeepSeek 等接口，到「设置 → AI 调整课表」填 Key 并保存。')
+    : null;
+
   const undoBtn = aiState.canUndo && !aiState.applied ? makeUndoAiButton(ctx) : null;
 
   return card({
@@ -1366,10 +1384,14 @@ function aiAdjustCard(state, ctx) {
     desc: '用一句话改课表（AI 或本地规则解析，先预览再应用）',
     iconName: 'edit',
     className: 'ai-card',
-    actions: [badge(aiStatusCache?.configured ? 'AI 已就绪' : '本地规则', aiStatusCache?.configured ? 'ok' : 'neutral')],
+    actions: [badge(
+      aiStatusCache?.enabled && aiStatusCache?.hasKey ? 'AI 已就绪' : (aiStatusCache?.hasKey ? '已保存 · 未启用' : '本地规则'),
+      aiStatusCache?.enabled && aiStatusCache?.hasKey ? 'ok' : 'neutral',
+    )],
     children: [
       textarea,
       exampleChips,
+      notReadyNote,
       h('div', { class: 'ai-actions' },
         parseBtn,
         h('span', { class: 'ai-hint muted small', text: aiHintText(settings, aiStatusCache) }),

@@ -1297,7 +1297,12 @@ export function createApi({
   }
 
   async function hAiTest(req, res) {
-    sendJson(res, 200, await requireAi().test());
+    const body = await readJson(req).catch(() => ({}));
+    const overrides = {};
+    for (const key of ['baseUrl', 'model', 'apiKey']) {
+      if (typeof body?.[key] === 'string') overrides[key] = body[key];
+    }
+    sendJson(res, 200, await requireAi().test(overrides));
   }
 
   async function hAiParse(req, res) {
