@@ -79,7 +79,7 @@ test('decodeDnsName：可解普通名称与压缩指针', () => {
 });
 
 test('ipv4ToBuffer：合法/非法地址', () => {
-  assert.deepEqual(ipv4ToBuffer('192.168.1.106'), Buffer.from([192, 168, 1, 106]));
+  assert.deepEqual(ipv4ToBuffer('192.168.1.100'), Buffer.from([192, 168, 1, 100]));
   assert.equal(ipv4ToBuffer('256.1.1.1'), null);
   assert.equal(ipv4ToBuffer('timemane.local'), null);
   assert.equal(ipv4ToBuffer(''), null);
@@ -98,7 +98,7 @@ test('parseDnsMessage：解析查询报文的问题区', () => {
 });
 
 test('buildAResponse / parseDnsMessage：回答报文可回读', () => {
-  const packet = buildAResponse({ name: 'timemane.local', ip: '192.168.1.106', id: 0x1234, ttl: 120 });
+  const packet = buildAResponse({ name: 'timemane.local', ip: '192.168.1.100', id: 0x1234, ttl: 120 });
   const parsed = parseDnsMessage(packet);
   assert.equal(parsed.flags & 0x8000, 0x8000); // 响应位
   assert.equal(parsed.ancount, 1);
@@ -108,7 +108,7 @@ test('buildAResponse / parseDnsMessage：回答报文可回读', () => {
   assert.equal(answer.type, 1);
   assert.equal(answer.class, 0x8001); // IN + cache-flush
   assert.equal(answer.ttl, 120);
-  assert.equal(answer.ip, '192.168.1.106');
+  assert.equal(answer.ip, '192.168.1.100');
   assert.equal(parsed.id, 0x1234);
 });
 

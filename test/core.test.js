@@ -33,6 +33,8 @@ import { BUILTIN_BELLS } from '../src/core/catalog.js';
 
 function makeState(overrides = {}) {
   const state = createState();
+  // 旧用例默认关闭「正式铃」派生，保持基础调度的预期稳定；正式铃单独用 makeFormalState 测
+  state.settings.formalBell.enabled = false;
   state.schedules = [
     {
       id: 'sched-class',
@@ -366,4 +368,110 @@ test('normalize 后版本与排序稳定', () => {
   });
   assert.equal(state.version, 7);
   assert.deepEqual(state.schedules.map((s) => s.time), ['08:00', '09:00']);
+});
+
+/* ------------------------------------------------------------------ */
+/* 正式铃：上课后自动派生                                              */
+/* ------------------------------------------------------------------ */
+
+/** 打开正式铃的 makeState（默认 2 分钟偏移） */
+function makeFormalState(formalBell = {}) {
+  const state = makeState();
+  state.settings.formalBell = { enabled: true, offsetMinutes: 2, bellId: 'builtin-formal', volume: null, ...formalBell };
+  return state;
+}
+
+test('正式铃：默认在上课后 2 分钟派生一条', () => {
+  const plan = buildDayPlan(makeFormalState(), THU());
+  const formal = plan.items.filter((i) => i.source === 'formal');
+  assert.equal(formal.length, 1);
+  assert.equal(formal[0].time, '08:02');
+  assert.equal(formal[0].name, '第一节课正式铃');
+  assert.equal(formal[0].bellId, 'builtin-formal');
+  assert.equal(formal[0].type, 'formal');
+  assert.equal(formal[0].key, 'formal:sched-class');
+  assert.equal(formal[0].scheduleId, 'sched-class');
+  assert.deepEqual(formal[0].targets, ['all']);
+  assert.equal(plan.formal.enabled, true);
+  assert.equal(plan.formal.count, 1);
+  assert.deepEqual(plan.formal.skipped, []);
+});
+
+test('正式铃：偏移分钟可配置，默认沿用所属日程音量', () => {
+  const state = makeFormalState({ offsetMinutes: 5 });
+  state.schedules[0].volume = 72;
+  const plan = buildDayPlan(state, THU());
+  const formal = plan.items.find((i) => i.source === 'formal');
+  assert.equal(formal.time, '08:05');
+  assert.equal(formal.minutes, 8 * 60 + 5);
+  assert.equal(formal.volume, 72);
+});
+
+test('正式铃：关闭开关后不再派生', () => {
+  const plan = buildDayPlan(makeFormalState({ enabled: false }), THU());
+  assert.equal(plan.items.filter((i) => i.source === 'formal').length, 0);
+  assert.equal(plan.formal.enabled, false);
+});
+
+test('正式铃：停用的上课日程不派生', () => {
+  const state = makeFormalState();
+  state.schedules[0].enabled = false;
+  const plan = buildDayPlan(state, THU());
+  assert.equal(plan.items.filter((i) => i.source === 'formal').length, 0);
+});
+
+test('正式铃：与其它日程撞同一分钟时跳过并记录原因', () => {
+  const state = makeFormalState();
+  state.schedules.push({
+    id: 'sched-other',
+    name: '临时通知',
+    time: '08:02',
+    days: [1, 2, 3, 4, 5],
+    bellId: 'builtin-notice',
+    type: 'notice',
+    enabled: true,
+    targets: ['all'],
+    volume: null,
+    remark: '',
+  });
+  const plan = buildDayPlan(state, THU());
+  assert.equal(plan.formal.count, 0);
+  assert.equal(plan.formal.skipped.length, 1);
+  assert.equal(plan.formal.skipped[0].scheduleId, 'sched-class');
+  assert.ok(plan.formal.skipped[0].reason.includes('相同'));
+});
+
+test('正式铃：到点会触发，且用独立的 fired key 去重', () => {
+  const state = makeFormalState();
+  const due = dueItems(state, THU(8, 2, 0));
+  assert.equal(due.length, 1);
+  assert.equal(due[0].key, 'formal:sched-class');
+  assert.equal(due[0].bellId, 'builtin-formal');
+  markFired(state, due[0].date, due[0].key);
+  assert.equal(dueItems(state, THU(8, 2, 0)).length, 0);
+  // 上课铃本身照常触发
+  assert.equal(dueItems(state, THU(8, 0, 0)).length, 1);
+});
+
+test('正式铃：加上偏移超出 23:59 时跳过并记录', () => {
+  const state = makeFormalState();
+  state.schedules[0].time = '23:58';
+  const plan = buildDayPlan(state, THU());
+  const formal = plan.items.filter((i) => i.source === 'formal');
+  assert.equal(formal.length, 0);
+  assert.equal(plan.formal.skipped.length, 1);
+  assert.ok(plan.formal.skipped[0].reason.includes('超'));
+});
+
+test('正式铃设置：normalize 保留合法值、铃声缺失时回退', () => {
+  const state = normalizeState({
+    schedules: [],
+    settings: { formalBell: { enabled: true, offsetMinutes: 3, bellId: 'not-exist', volume: 40 } },
+  });
+  assert.equal(state.settings.formalBell.enabled, true);
+  assert.equal(state.settings.formalBell.offsetMinutes, 3);
+  assert.equal(state.settings.formalBell.volume, 40);
+  assert.ok(BUILTIN_BELLS.some((b) => b.id === state.settings.formalBell.bellId));
+  assert.equal(normalizeState({}).settings.formalBell.enabled, true);
+  assert.equal(normalizeState({}).settings.formalBell.offsetMinutes, 2);
 });

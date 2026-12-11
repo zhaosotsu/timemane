@@ -308,6 +308,8 @@ export const OVERRIDE_KIND_LABEL = {
   holiday: '假日',
   workday: '调休上班',
   custom: '自定义',
+  // 派生类型：调度器在上课后自动生成的「正式铃」
+  formal: '正式铃',
 };
 
 /** 日程类型 -> 中文 */
@@ -321,6 +323,8 @@ export const SCHEDULE_TYPE_LABEL = {
   notice: '通知',
   emergency: '紧急',
   custom: '自定义',
+  // 派生类型：调度器在上课后自动生成的「正式铃」
+  formal: '正式铃',
 };
 
 /** 星期数组 -> 简短展示 */

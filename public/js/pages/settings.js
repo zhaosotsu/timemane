@@ -18,16 +18,19 @@ import { getState, getRuntime, applySnapshot, store, serverNow, setHealth } from
 import {
   badge,
   card,
+  confirmDialog,
   formRow,
   openModal,
   pageHead,
   runAction,
+  selectControl,
   setBusy,
   switchField,
   toast,
   toastError,
   toastResults,
 } from '../ui.js';
+import { auditionBell } from '../audio.js';
 import {
   getClientId,
   detectPlatform,
@@ -44,6 +47,12 @@ let healthRequested = false;
 /** 小爱语音播报状态（异步加载，成功后缓存） */
 let xiaomiStatusCache = null;
 let xiaomiStatusRequested = false;
+/** AI 调整课表服务状态（异步加载，成功后缓存） */
+let aiStatusCache = null;
+let aiStatusRequested = false;
+let aiStatusFailed = false;
+/** 最近一次 AI 连接测试结果：{ ok, message } */
+let aiTestResult = null;
 
 export function render(view, ctx) {
   const state = getState();
@@ -90,11 +99,13 @@ export function render(view, ctx) {
       h('div', { class: 'settings-col' },
         schoolCard(settings, ctx),
         playbackCard(settings, ctx),
+        formalBellCard(settings, ctx),
         appearanceCard(ctx),
         xiaomiTtsCard(settings, ctx),
         pinCard(settings, ctx),
       ),
       h('div', { class: 'settings-col' },
+        aiSettingsCard(settings, ctx),
         backupCard(ctx),
         serverCard(state, runtime, health, ctx),
         aboutCard(health),
@@ -804,6 +815,344 @@ function aboutCard(health) {
         h('li', { text: '定时打铃需要服务器保持运行，建议设置开机自启（TimeMane.exe --autostart）。' }),
         h('li', { text: '所有铃声与界面资源均本地化，断网也能打开中控台界面。' }),
       ),
+    ],
+  });
+}
+
+/* ==========================================================================
+   正式铃（v1.9）
+   ========================================================================== */
+
+function formalBellCard(settings, ctx) {
+  const formal = settings.formalBell || {};
+  const runtime = getRuntime();
+  const todayFormal = runtime?.today?.formal;
+  const state = getState();
+  const bells = state?.bells || [];
+  const enabled = formal.enabled !== false;
+  const rawOffset = Number(formal.offsetMinutes);
+  const offset = Number.isFinite(rawOffset) ? Math.min(15, Math.max(1, Math.round(rawOffset))) : 2;
+  const bellId = formal.bellId || 'builtin-formal';
+  const volume = formal.volume === null || formal.volume === undefined ? null : Number(formal.volume);
+  const globalVolume = Number.isFinite(Number(settings.defaultVolume)) ? Number(settings.defaultVolume) : 60;
+
+  const enableSwitch = switchField({
+    label: '启用正式铃',
+    desc: '每条「上课」日程响后，自动再响一次正式铃',
+    checked: enabled,
+  });
+
+  const offsetSelect = selectControl(
+    Array.from({ length: 15 }, (_, index) => ({ value: String(index + 1), label: `延后 ${index + 1} 分钟` })),
+    String(offset),
+    {},
+  );
+
+  let followVolume = volume === null;
+  const volumeLabel = h('span', {
+    class: 'range-value',
+    text: followVolume ? `跟随日程 ${globalVolume}%` : `${volume}%`,
+  });
+  const volumeSlider = h('input', {
+    type: 'range',
+    class: 'range',
+    min: '0',
+    max: '100',
+    step: '1',
+    value: String(followVolume ? globalVolume : volume),
+    disabled: followVolume ? '' : null,
+    'aria-label': '正式铃音量',
+    onInput: (event) => {
+      followVolume = false;
+      volumeLabel.textContent = `${event.target.value}%`;
+    },
+  });
+
+  const bellSelect = selectControl(
+    bells.map((bell) => ({ value: bell.id, label: bell.name })),
+    bellId,
+    {},
+  );
+  const auditionBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('volume', 15), '试听');
+  auditionBtn.addEventListener('click', async () => {
+    const bell = bells.find((item) => item.id === bellSelect.value);
+    if (!bell) {
+      toast('铃声库里没有该铃声', { type: 'warn' });
+      return;
+    }
+    try {
+      await auditionBell(bell, {
+        preferMp3: settings.preferMp3 !== false,
+        volume: followVolume ? globalVolume : Number(volumeSlider.value),
+      });
+    } catch (error) {
+      toastError(error);
+    }
+  });
+
+  const followSwitch = switchField({
+    label: '跟随所属日程音量',
+    desc: '开启后正式铃沿用上课日程/全局默认音量',
+    checked: followVolume,
+    onChange: (event) => {
+      followVolume = event.target.checked;
+      volumeSlider.disabled = followVolume;
+      if (followVolume) {
+        volumeSlider.value = String(globalVolume);
+        volumeLabel.textContent = `跟随日程 ${globalVolume}%`;
+      } else {
+        volumeLabel.textContent = `${volumeSlider.value}%`;
+      }
+    },
+  });
+
+  const saveBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存正式铃');
+  saveBtn.addEventListener('click', async () => {
+    const payload = {
+      enabled: enableSwitch.querySelector('input').checked,
+      offsetMinutes: Number(offsetSelect.value),
+      bellId: bellSelect.value,
+      volume: followVolume ? null : Number(volumeSlider.value),
+    };
+    setBusy(saveBtn, true);
+    try {
+      const res = await api.patchSettings({ formalBell: payload });
+      if (res && res.state) applySnapshot(res, 'mutation');
+      toast('正式铃设置已保存', { type: 'success' });
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(saveBtn, false);
+    }
+  });
+
+  // 今日派生情况（来自 runtime.today.formal）
+  const infoParts = [];
+  if (enabled) {
+    infoParts.push(`今日派生 ${Number(todayFormal?.count) || 0} 条正式铃`);
+  } else {
+    infoParts.push('正式铃已关闭：到点只响上课铃');
+  }
+  const skipped = Array.isArray(todayFormal?.skipped) ? todayFormal.skipped : [];
+  if (skipped.length) {
+    infoParts.push(`跳过 ${skipped.length} 条：${skipped.slice(0, 2).map((item) => `${item.name || '日程'}（${item.reason || '冲突'}）`).join('；')}`);
+  }
+
+  return card({
+    title: '正式铃',
+    desc: '每条「上课」日程后自动补响一次正式铃，作息表无需手动添加',
+    iconName: 'bell',
+    className: 'formal-card',
+    actions: [badge(enabled ? '已启用' : '已关闭', enabled ? 'ok' : 'neutral')],
+    children: [
+      h('div', { class: 'switch-list' }, enableSwitch),
+      h('div', { class: 'form-grid-2' },
+        formRow({ label: '延后时间', control: offsetSelect, hint: '每节「上课」铃声后 N 分钟再响一次' }),
+        formRow({
+          label: '正式铃铃声',
+          control: h('div', { class: 'inline-field' }, bellSelect, auditionBtn),
+          hint: '默认使用内置「正式铃」音效',
+        }),
+      ),
+      h('div', { class: 'form-section' },
+        h('div', { class: 'form-section-title', text: '正式铃音量' }),
+        h('div', { class: 'volume-control' }, volumeSlider, volumeLabel),
+        followSwitch,
+      ),
+      h('p', { class: 'muted small', text: '调度器会自动派生正式铃：作息表里看不到、也不需要手动添加；关闭后只响上课铃。' }),
+      h('p', { class: 'muted small', text: infoParts.join(' · ') }),
+      h('div', { class: 'card-actions right' }, saveBtn),
+    ],
+  });
+}
+
+/* ==========================================================================
+   AI 调整课表（v1.9）
+   ========================================================================== */
+
+function ensureAiStatus(ctx) {
+  if (aiStatusCache || aiStatusRequested || aiStatusFailed) return;
+  aiStatusRequested = true;
+  api.aiStatus()
+    .then((data) => {
+      aiStatusCache = data || null;
+      aiStatusRequested = false;
+      ctx.rerender();
+    })
+    .catch(() => {
+      aiStatusRequested = false;
+      aiStatusFailed = true;
+    });
+}
+
+async function refreshAiStatus() {
+  try {
+    aiStatusCache = await api.aiStatus();
+    aiStatusFailed = false;
+  } catch {
+    aiStatusFailed = true;
+  }
+}
+
+function aiStatusView(status) {
+  if (aiTestResult) {
+    return aiTestResult.ok
+      ? { tone: 'ok', iconName: 'ok', text: `连接正常：${aiTestResult.message || '测试通过'}` }
+      : { tone: 'danger', iconName: 'error', text: `测试失败：${aiTestResult.message || '请检查接口地址、模型名与 API Key'}` };
+  }
+  if (aiStatusFailed) {
+    return { tone: 'warn', iconName: 'warn', text: 'AI 服务状态不可用，解析时会回退到本地规则（不联网）' };
+  }
+  if (!status) return { tone: 'neutral', iconName: 'clock', text: '正在读取 AI 配置…' };
+  if (!status.enabled) return { tone: 'neutral', iconName: 'moon', text: '已关闭：解析使用本地规则（不联网）' };
+  if (!status.hasKey) return { tone: 'warn', iconName: 'warn', text: '未配置 API Key：解析使用本地规则（不联网）' };
+  if (!status.baseUrl || !status.model) return { tone: 'warn', iconName: 'warn', text: '缺少 Base URL 或模型名，请补全后保存' };
+  return { tone: 'ok', iconName: 'ok', text: `已就绪：${status.model}${status.baseUrl ? ` · ${status.baseUrl}` : ''}` };
+}
+
+function aiSettingsCard(settings, ctx) {
+  ensureAiStatus(ctx);
+  const ai = settings.ai || {};
+  const status = aiStatusCache;
+  const hasKey = Boolean(status?.hasKey);
+  const enabled = ai.enabled === true;
+  const baseUrl = ai.baseUrl || status?.baseUrl || 'https://api.deepseek.com';
+  const model = ai.model || status?.model || 'deepseek-chat';
+
+  const enableSwitch = switchField({
+    label: '启用 AI 解析',
+    desc: '关闭时「AI 调整课表」会自动回退到本地规则（不联网）',
+    checked: enabled,
+  });
+
+  const baseUrlInput = h('input', {
+    class: 'input',
+    type: 'url',
+    value: baseUrl,
+    placeholder: 'https://api.deepseek.com',
+    autocomplete: 'off',
+  });
+  const modelInput = h('input', {
+    class: 'input',
+    type: 'text',
+    value: model,
+    placeholder: 'deepseek-chat',
+    autocomplete: 'off',
+  });
+  const keyInput = h('input', {
+    class: 'input',
+    type: 'password',
+    value: '',
+    placeholder: hasKey ? '已配置（留空表示不修改）' : '未配置，留空将使用本地规则',
+    autocomplete: 'new-password',
+  });
+
+  const statusView = aiStatusView(status);
+  const statusLine = h('div', { class: `ai-status-line is-${statusView.tone}` },
+    icon(statusView.iconName, 15),
+    h('span', { text: statusView.text }),
+  );
+
+  const saveBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存 AI 设置');
+  saveBtn.addEventListener('click', async () => {
+    const patch = {
+      enabled: enableSwitch.querySelector('input').checked,
+      baseUrl: baseUrlInput.value.trim(),
+      model: modelInput.value.trim(),
+    };
+    const apiKey = keyInput.value.trim();
+    if (apiKey) patch.apiKey = apiKey;
+    setBusy(saveBtn, true);
+    try {
+      const res = await api.aiUpdateSettings(patch);
+      if (res && res.state) applySnapshot(res, 'mutation');
+      aiTestResult = null;
+      await refreshAiStatus();
+      toast('AI 设置已保存', { type: 'success' });
+      ctx.rerender();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(saveBtn, false);
+    }
+  });
+
+  const testBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('discover', 15), '测试连接');
+  testBtn.addEventListener('click', async () => {
+    const apiKey = keyInput.value.trim();
+    if (!hasKey && !apiKey) {
+      toast('请先填写 API Key 并保存，再测试连接', { type: 'warn' });
+      keyInput.focus();
+      return;
+    }
+    setBusy(testBtn, true);
+    aiTestResult = null;
+    try {
+      const res = await api.aiTest();
+      const ok = !(res && res.ok === false);
+      aiTestResult = {
+        ok,
+        message: (res && (res.message || res.detail)) || (ok ? '连接成功' : '连接失败'),
+      };
+      toast(ok ? '连接测试成功' : '连接测试失败', {
+        type: ok ? 'success' : 'error',
+        detail: ok ? '' : aiTestResult.message,
+      });
+    } catch (error) {
+      aiTestResult = { ok: false, message: error?.message || '测试失败' };
+      toastError(error);
+    } finally {
+      setBusy(testBtn, false);
+      ctx.rerender();
+    }
+  });
+
+  const clearKeyBtn = h('button', { class: 'btn btn-danger btn-sm', type: 'button' }, icon('trash', 15), '清除 Key');
+  clearKeyBtn.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: '清除 API Key',
+      message: '清除后 AI 解析会回退到本地规则（不联网），确定继续吗？',
+      confirmText: '清除 Key',
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(clearKeyBtn, true);
+    try {
+      const res = await api.aiUpdateSettings({ apiKey: '' });
+      if (res && res.state) applySnapshot(res, 'mutation');
+      aiTestResult = null;
+      await refreshAiStatus();
+      toast('API Key 已清除', { type: 'warn' });
+      ctx.rerender();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(clearKeyBtn, false);
+    }
+  });
+
+  return card({
+    title: 'AI 调整课表',
+    desc: '配置 OpenAI 兼容接口，用一句话改课表（Key 只保存在服务器）',
+    iconName: 'edit',
+    className: 'ai-settings-card',
+    actions: [badge(status?.configured ? '已配置' : '未配置', status?.configured ? 'ok' : 'neutral')],
+    children: [
+      h('div', { class: 'switch-list' }, enableSwitch),
+      h('div', { class: 'form-grid' },
+        formRow({ label: 'Base URL', control: baseUrlInput, hint: 'OpenAI 兼容接口地址，例如 DeepSeek / 通义 / 本地 Ollama' }),
+        formRow({ label: '模型名', control: modelInput, hint: '例如 deepseek-chat、qwen-plus' }),
+        formRow({
+          label: 'API Key',
+          control: h('div', { class: 'ai-key-row' }, keyInput, clearKeyBtn),
+          hint: hasKey
+            ? '服务器已保存 Key，前端不会拿到明文；留空表示不修改'
+            : '未配置时用本地规则解析；Key 只保存在服务器 data/ai.json',
+        }),
+      ),
+      statusLine,
+      h('div', { class: 'card-actions right' }, testBtn, saveBtn),
+      h('p', { class: 'muted small', text: '隐私提示：解析指令时会发送到你填写的接口；不填 Key 时用本地规则，不联网。' }),
     ],
   });
 }

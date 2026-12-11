@@ -784,6 +784,13 @@ async function main() {
     return;
   }
 
+  // 可选：强制指定对局域网展示/推送使用的 IPv4（多网卡、虚拟网卡导致自动识别不对时用）
+  const forcedLanIp = String(process.env.LAN_IP || '').trim();
+  if (forcedLanIp && /^\d{1,3}(?:\.\d{1,3}){3}$/.test(forcedLanIp) && instance.serverInfo) {
+    instance.serverInfo.lanIp = forcedLanIp;
+    console.log(`[TimeMane] 已按 LAN_IP=${forcedLanIp} 指定局域网 IP（自动识别为 ${instance.serverInfo.lanIp}）`);
+  }
+
   // 本地域名广播：让同一局域网的电脑/手机用 http://timemane.local 访问（零配置，无需改 hosts/DNS）
   let mdns = null;
   const mdnsDisabled = String(process.env.MDNS || '').toLowerCase();

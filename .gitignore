@@ -1,4 +1,4 @@
-﻿node_modules/
+node_modules/
 npm-debug.log*
 pnpm-lock.yaml
 
@@ -7,6 +7,7 @@ data/state.json
 data/state.json.bak
 data/secret.txt
 data/xiaomi-tts.json
+data/ai.json
 data/bells/uploads/*
 !data/bells/uploads/.gitkeep
 data/*.log

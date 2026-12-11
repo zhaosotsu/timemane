@@ -43,7 +43,8 @@ timemane/
 ├─ src/
 │  ├─ core/                  [lead]  纯逻辑：状态模型/调度/内置铃声目录
 │  │  ├─ state.js            默认状态、normalize、模板、ID 生成
-│  │  ├─ scheduler.js        日历/课表/下次打铃/到点判定（纯函数、可单测）
+│  │  ├─ scheduler.js        日历/课表/下次打铃/到点判定/正式铃派生（纯函数、可单测）
+│  │  ├─ timetable.js        按节次生成整份作息 + 作息表体检（纯函数）
 │  │  └─ catalog.js          读取 assets/bells/manifest.json
 │  ├─ server.js              [backend] 入口：HTTP/静态/路由/启动横幅/优雅退出
 │  ├─ api.js                 [backend] 全部 REST 接口 + 日程 tick 调度循环
@@ -60,6 +61,10 @@ timemane/
 │  │  ├─ dlna.js             [backend] DLNA 适配器：SetAVTransportURI/Play/Stop/SetVolume/GetTransportInfo
 │  │  └─ local.js            [backend] 本机播放兜底（Windows PowerShell）
 │  ├─ xiaomi/                [backend] 可选：小爱云端语音播报（云接口签名 / TTS 编排）
+│  ├─ ai/                    [backend] 可选：AI 自然语言调整课表（本地规则 + OpenAI 兼容接口）
+│  │  ├─ service.js          配置/解析/预览/应用/撤销（API Key 存 data/ai.json）
+│  │  ├─ operations.js       操作 schema 校验、预览 diff、应用到状态
+│  │  └─ local-parser.js     无 Key 时的中文规则解析
 │  └─ web/                   [backend] 可选：静态文件服务工具（也可并入 server.js）
 ├─ public/                   [frontend] 中控台 SPA（index.html/app.js/...）
 ├─ test/                     [按任务] node:test 单测与集成测试
@@ -109,6 +114,21 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
       "dids": [],                   // 目标音箱 did；空数组=全部已配置音箱
       "prefix": "",                 // 播报前缀，≤20 字
       "suffix": ""                  // 播报后缀，≤20 字
+    },
+    "formalBell": {                 // 正式铃：每条「上课」日程响后 offsetMinutes 分钟自动再响一次
+      "enabled": true,
+      "offsetMinutes": 2,           // 1–15
+      "bellId": "builtin-formal",   // 正式铃用的铃声
+      "volume": null                // null=跟随所属日程音量
+    },
+    "ai": {                         // AI 调整课表（Key 单独存 data/ai.json，不进入状态/备份）
+      "enabled": false,
+      "baseUrl": "https://api.deepseek.com",   // OpenAI 兼容接口
+      "model": "deepseek-chat"
+    },
+    "timetable": {                  // 最近一次「按节次生成整份作息」的参数（供再次生成/AI 微调）
+      "config": null,
+      "appliedAt": ""
     }
   },
 
@@ -216,6 +236,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 - 每个条目触发后立即写入 `attempted` 集合，避免同一分钟重复。
 - 客户端倒计时基于 `runtime.next`（服务器算好）与 `runtime.nowMs` 偏移，不在前端算日历。
 - `runtime.next` 最多返回未来 20 条，跨天最多看 62 天。
+- **正式铃派生**：`settings.formalBell.enabled` 为真时，每条 `enabled` 且 `type === "class"` 的日程会在 `time + offsetMinutes` 派生一条 `source: "formal"` 的条目（key `formal:<scheduleId>`、名称「…正式铃」、铃声 `settings.formalBell.bellId`、音量默认跟随所属日程）。派生条目和普通日程一样参与到点触发、`runtime.fired` 去重和 `runtime.next`；若派生时刻与其它已启用日程撞在同一分钟、或超出 23:59，则跳过并记入 `runtime.today.formal.skipped`（前端展示）。日程表里不需要手动添加正式铃。
 
 ## 7. HTTP API（全部 JSON，UTF-8）
 
@@ -254,6 +275,15 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | DELETE | `/api/schedules/:id` | 删除 | `{ state, runtime }` |
 | POST | `/api/schedules/bulk` | `{ action:"enable"\|"disable"\|"delete"\|"shift"\|"bell"\|"volume", ids?:[], minutes?, bellId?, volume? }`；`shift` 把时间平移分钟数（可为负，越界丢弃并报告）；`bell` 统一换铃声（`bellId` 必须存在）；`volume` 统一音量（0–100，`null` = 跟随全局） | `{ state, runtime, affected }` |
 | POST | `/api/schedules/template` | `{ template:"primary"\|"middle"\|"high", replace?:false }` 从内置模板批量生成 | `{ state, runtime, created }` |
+| POST | `/api/timetable/preview` | `{ config }` 按节次计算整份作息（不落库）；config 字段见 `src/core/timetable.js` 的 `TIMETABLE_DEFAULTS` | `{ config, rows:[{time,name,type}], warnings, summary:{periods,firstTime,lastTime}, existing, lastAppliedAt }` |
+| POST | `/api/timetable/apply` | `{ config, mode:"replace"\|"append" }` 生成并写入日程（同时记录 `settings.timetable`） | `{ state, runtime, created, removed, warnings, config }` |
+| GET | `/api/audit` | 作息表体检（重复时间/铃声缺失/正式铃冲突/越界等） | `{ ok, level, counts:{error,warn,info}, issues:[{level,code,message,scheduleId?,time?}] }` |
+| GET | `/api/ai/status` | AI 调整课表状态（不返回 Key） | `{ enabled, configured, hasKey, baseUrl, model, filePath }` |
+| PATCH | `/api/ai/settings` | `{ enabled?, baseUrl?, model?, apiKey? }`；`apiKey` 空字符串=清除，Key 存 `data/ai.json` | `{ state, runtime, ai }` |
+| POST | `/api/ai/test` | 测试大模型连通性 | `{ ok, message }` |
+| POST | `/api/ai/parse` | `{ instruction }`（≤500 字）；启用且有 Key 走大模型，否则/失败回退本地规则 | `{ source:"llm"\|"local", ok, summary, operations, warnings, message? }` |
+| POST | `/api/ai/apply` | `{ operations }` 应用预览过的操作（支持撤销最近一次） | `{ state, runtime, ok, changed, summary, diff, warnings }` |
+| POST | `/api/ai/undo` | 撤销最近一次 AI 处理 | `{ state, runtime, ok, message }` |
 | POST | `/api/bells/upload?name=xxx.mp3` | 原始二进制 body（`Content-Type: audio/mpeg` 等），≤20MB，支持 mp3/wav/m4a/ogg/flac | `201 { state, runtime, bell }` |
 | PATCH | `/api/bells/:id` | `{ name }`（内置铃声只允许改名） | `{ state, runtime }` |
 | DELETE | `/api/bells/:id` | 删除自定义铃声（内置不可删；被日程引用时 409 `BELL_IN_USE`） | `{ state, runtime }` |

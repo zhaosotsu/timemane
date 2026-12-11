@@ -40,13 +40,13 @@ test('newRequestId 形如 app_ios_ + 30 位随机串', () => {
 
 test('normalizeMinaDevices 只保留有 deviceID/miotDID 的设备', () => {
   const devices = normalizeMinaDevices([
-    { deviceID: 'd1', miotDID: 2119302668, hardware: 'OH2', name: '小米音箱', presence: 'online' },
-    { deviceID: 'd2', miotDID: '330411450', hardware: 'LX04', presence: '0' },
+    { deviceID: 'd1', miotDID: 1111111111, hardware: 'OH2', name: '小米音箱', presence: 'online' },
+    { deviceID: 'd2', miotDID: '2222222222', hardware: 'LX04', presence: '0' },
     { deviceID: 'd3', miotDID: '', name: '坏设备' },
   ]);
   assert.deepEqual(devices, [
-    { deviceID: 'd1', miotDID: '2119302668', hardware: 'OH2', name: '小米音箱', online: true },
-    { deviceID: 'd2', miotDID: '330411450', hardware: 'LX04', name: 'd2', online: false },
+    { deviceID: 'd1', miotDID: '1111111111', hardware: 'OH2', name: '小米音箱', online: true },
+    { deviceID: 'd2', miotDID: '2222222222', hardware: 'LX04', name: 'd2', online: false },
   ]);
 });
 
@@ -59,12 +59,12 @@ test('normalizeConfig 保留 MiNA 令牌与设备映射，缺失时为 null', ()
       serviceToken: 'st',
       userId: '1',
       deviceId: 'ABCDEF',
-      devices: [{ deviceID: 'd1', miotDID: '2119302668', hardware: 'OH2', name: '小米音箱', online: true }],
+      devices: [{ deviceID: 'd1', miotDID: '1111111111', hardware: 'OH2', name: '小米音箱', online: true }],
     },
   });
   assert.equal(config.mina.serviceToken, 'st');
   assert.equal(config.mina.devices.length, 1);
-  assert.equal(config.mina.devices[0].miotDID, '2119302668');
+  assert.equal(config.mina.devices[0].miotDID, '1111111111');
 });
 
 test('createMinaService：登录 → 设备列表 → TTS 的请求形状正确', async () => {
@@ -86,7 +86,7 @@ test('createMinaService：登录 → 设备列表 → TTS 的请求形状正确'
         headers: { getSetCookie: () => [] },
         text: async () => JSON.stringify({
           code: 0,
-          data: [{ deviceID: 'dev-1', miotDID: 2119302668, hardware: 'OH2', name: '小米音箱', presence: 'online' }],
+          data: [{ deviceID: 'dev-1', miotDID: 1111111111, hardware: 'OH2', name: '小米音箱', presence: 'online' }],
         }),
       };
     }
@@ -109,7 +109,7 @@ test('createMinaService：登录 → 设备列表 → TTS 的请求形状正确'
 
   const devices = await mina.devices();
   assert.equal(devices.length, 1);
-  assert.equal(devices[0].miotDID, '2119302668');
+  assert.equal(devices[0].miotDID, '1111111111');
   // 登录令牌已写回配置并持久化
   assert.equal(config.mina.serviceToken, 'mico-token');
   assert.equal(savedConfigs.length >= 1, true);

@@ -244,6 +244,24 @@ export const api = {
     body: { template, replace },
   }),
 
+  // 作息表：校验 / 按节次生成 / AI 调整
+  audit: () => apiFetch('/api/audit'),
+  timetablePreview: (config) => apiFetch('/api/timetable/preview', { method: 'POST', body: { config } }),
+  timetableApply: (config, mode = 'replace') => apiFetch('/api/timetable/apply', {
+    method: 'POST',
+    body: { config, mode },
+  }),
+  aiStatus: () => apiFetch('/api/ai/status'),
+  aiUpdateSettings: (patch) => apiFetch('/api/ai/settings', { method: 'PATCH', body: patch }),
+  aiTest: () => apiFetch('/api/ai/test', { method: 'POST', body: {}, timeoutMs: 40000 }),
+  aiParse: (instruction) => apiFetch('/api/ai/parse', {
+    method: 'POST',
+    body: { instruction },
+    timeoutMs: 60000,
+  }),
+  aiApply: (operations) => apiFetch('/api/ai/apply', { method: 'POST', body: { operations } }),
+  aiUndo: () => apiFetch('/api/ai/undo', { method: 'POST', body: {} }),
+
   // 铃声
   uploadBell,
   renameBell: (id, name) => apiFetch(`/api/bells/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name } }),

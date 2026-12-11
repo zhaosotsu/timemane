@@ -483,6 +483,7 @@ function timelineCard(state, runtime, plan, ctx) {
           h('span', { class: 'timeline-name', text: item.name }),
           h('span', { class: 'badge badge-info', text: item.bellName }),
           item.source === 'extra' ? badge('调休附加', 'warn') : null,
+          item.source === 'formal' ? badge('正式铃', 'warn', 'bell') : null,
         ),
         h('div', { class: 'timeline-meta' },
           h('span', { text: targetLabels(state, item.targets).join('、') }),

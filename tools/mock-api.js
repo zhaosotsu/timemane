@@ -31,7 +31,7 @@ const startedAt = new Date();
 
 const sseClients = new Set();
 const PRESENCE = [
-  { id: 'c-mock-win', platform: 'windows', name: '广播室电脑', ip: '192.168.1.106', lastSeenAt: new Date().toISOString(), userAgent: 'Mock' },
+  { id: 'c-mock-win', platform: 'windows', name: '广播室电脑', ip: '192.168.1.100', lastSeenAt: new Date().toISOString(), userAgent: 'Mock' },
   { id: 'c-mock-android', platform: 'android', name: '值班手机', ip: '192.168.1.88', lastSeenAt: new Date().toISOString(), userAgent: 'Mock' },
 ];
 
@@ -43,8 +43,8 @@ function runtime() {
       node: process.version,
       platform: process.platform,
       port: PORT,
-      lanIp: '192.168.1.106',
-      lanIps: ['192.168.1.106'],
+      lanIp: '192.168.1.100',
+      lanIps: ['192.168.1.100'],
       startedAt: startedAt.toISOString(),
       uptimeMs: Date.now() - startedAt.getTime(),
     },
@@ -180,7 +180,7 @@ async function handleApi(req, res, pathname, query) {
       updatedAt: new Date().toISOString(),
       httpsPort: 8443,
       httpsReady: false,
-      lanIp: '192.168.1.106',
+      lanIp: '192.168.1.100',
       mdnsHost: 'timemane.local',
     });
   }

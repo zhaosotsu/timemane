@@ -13,11 +13,16 @@ import {
   buildTemplateSchedules,
   isValidDateKey,
   newId,
+  normalizeAiSettings,
+  normalizeFormalBell,
   normalizeState,
   normalizeTime,
   SCHEDULE_TEMPLATES,
   toClientState,
+  TYPE_DEFAULT_BELL,
 } from './core/state.js';
+import { auditSchedules, generateTimetableRows } from './core/timetable.js';
+import { createAiService } from './ai/service.js';
 import {
   dateKey,
   dueItems,
@@ -76,6 +81,8 @@ const SETTINGS_WRITABLE_KEYS = [
   'preferMp3',
   'theme',
   'xiaomiTts',
+  'formalBell',
+  'ai',
 ];
 
 /** API 业务错误（会被转成统一错误 JSON） */
@@ -428,7 +435,8 @@ export function createScheduler({ store, player, xiaomiTts = null, onChange = nu
         }
 
         // 可选：小米云端语音播报（不适合 DLNA 的音箱用）
-        if (ttsEnabled) {
+        // 正式铃是派生条目，只响铃不播报，避免同一个时间点被念两遍
+        if (ttsEnabled && item.source !== 'formal') {
           if (dryRun) {
             addLog(store, {
               type: 'play',
@@ -579,6 +587,7 @@ export function createApi({
   if (!store) throw new Error('createApi 需要 store');
   const startedAtMs = Number(serverInfo.startedAtMs) || Date.now();
   const xiaomiTts = dataDir ? createXiaomiTts({ dataDir }) : null;
+  const ai = dataDir ? createAiService({ store, dataDir }) : null;
   const runtimeCtx = { serverInfo, presence, tickMs };
 
   let scheduler = null;
@@ -631,6 +640,15 @@ export function createApi({
     { method: 'POST', parts: ['schedules'], handler: hCreateSchedule },
     { method: 'POST', parts: ['schedules', 'bulk'], handler: hBulkSchedules },
     { method: 'POST', parts: ['schedules', 'template'], handler: hTemplateSchedules },
+    { method: 'POST', parts: ['timetable', 'preview'], handler: hTimetablePreview },
+    { method: 'POST', parts: ['timetable', 'apply'], handler: hTimetableApply },
+    { method: 'GET', parts: ['audit'], handler: hAudit },
+    { method: 'GET', parts: ['ai', 'status'], handler: hAiStatus },
+    { method: 'PATCH', parts: ['ai', 'settings'], handler: hAiSettings },
+    { method: 'POST', parts: ['ai', 'test'], handler: hAiTest },
+    { method: 'POST', parts: ['ai', 'parse'], handler: hAiParse },
+    { method: 'POST', parts: ['ai', 'apply'], handler: hAiApply },
+    { method: 'POST', parts: ['ai', 'undo'], handler: hAiUndo },
     { method: 'PATCH', parts: ['schedules', ':id'], handler: hUpdateSchedule },
     { method: 'DELETE', parts: ['schedules', ':id'], handler: hDeleteSchedule },
     { method: 'POST', parts: ['bells', 'upload'], handler: hUploadBell },
@@ -805,6 +823,26 @@ export function createApi({
         throw badRequest('XIAOMI_NOT_CONFIGURED', '尚未导入小米账号：请先在服务器上运行 node tools/xiaomi-auth.js', 400);
       }
       patch.xiaomiTts = next;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'formalBell')) {
+      const current = store.state.settings.formalBell || {};
+      const raw = patch.formalBell;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw badRequest('INVALID_FIELD', 'formalBell 必须为对象');
+      }
+      const next = normalizeFormalBell({ ...current, ...raw });
+      if (!(store.state.bells || []).some((b) => b.id === next.bellId)) {
+        throw badRequest('INVALID_BELL', '正式铃引用的铃声不存在');
+      }
+      patch.formalBell = next;
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'ai')) {
+      const current = store.state.settings.ai || {};
+      const raw = patch.ai;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw badRequest('INVALID_FIELD', 'ai 必须为对象');
+      }
+      patch.ai = normalizeAiSettings({ ...current, ...raw });
     }
     store.update((state) => {
       Object.assign(state.settings, patch);
@@ -1056,6 +1094,154 @@ export function createApi({
       else state.schedules = [...(state.schedules || []), ...rows];
     }, { reason: 'mutation' });
     sendJson(res, 200, snapshotWith({ created: rows.length, template: key }));
+  }
+
+  /* ---- 课表：按节次生成整份作息 / 校验 ---- */
+
+  function timetableConfigOf(body) {
+    if (body && typeof body === 'object' && body.config !== undefined) return body.config;
+    return body;
+  }
+
+  async function hTimetablePreview(req, res) {
+    const body = await readJson(req);
+    const result = generateTimetableRows(timetableConfigOf(body));
+    sendJson(res, 200, {
+      config: result.config,
+      rows: result.rows,
+      warnings: result.warnings,
+      summary: result.summary,
+      existing: (store.state.schedules || []).length,
+      lastAppliedAt: store.state.settings?.timetable?.appliedAt || '',
+    });
+  }
+
+  async function hTimetableApply(req, res) {
+    const body = await readJson(req);
+    const mode = body && body.mode === 'append' ? 'append' : 'replace';
+    const result = generateTimetableRows(timetableConfigOf(body));
+    if (!result.rows.length) throw badRequest('EMPTY_TIMETABLE', '生成的作息为空，请检查参数');
+    const days = Array.isArray(result.config.days) && result.config.days.length ? result.config.days : [1, 2, 3, 4, 5];
+    const bellIds = new Set((store.state.bells || []).map((b) => b.id));
+    const builtinBellId = (store.state.bells || []).find((b) => b.kind === 'builtin')?.id || '';
+    let created = 0;
+    let removed = 0;
+    store.update((state) => {
+      if (mode === 'replace') {
+        removed = (state.schedules || []).length;
+        state.schedules = [];
+      }
+      for (const row of result.rows) {
+        let bellId = TYPE_DEFAULT_BELL[row.type] || 'builtin-notice';
+        if (!bellIds.has(bellId)) bellId = builtinBellId;
+        state.schedules.push({
+          id: newId('sched'),
+          name: row.name,
+          time: row.time,
+          days: [...days],
+          bellId,
+          type: row.type,
+          enabled: true,
+          targets: ['all'],
+          volume: null,
+          remark: '节次生成',
+        });
+        created += 1;
+      }
+      state.settings.timetable = {
+        config: result.config,
+        appliedAt: new Date().toISOString(),
+      };
+    }, { reason: 'mutation' });
+    logEntry({
+      type: 'system',
+      level: 'info',
+      result: 'ok',
+      title: '按节次生成作息',
+      detail: `生成 ${created} 条${mode === 'replace' ? `，替换原有 ${removed} 条` : ''}${result.warnings.length ? `；提示 ${result.warnings.length} 条` : ''}`,
+      source: 'system',
+    });
+    sendJson(res, 200, snapshotWith({ created, removed, warnings: result.warnings, config: result.config }));
+  }
+
+  function hAudit(req, res) {
+    sendJson(res, 200, auditSchedules(store.state));
+  }
+
+  /* ---- AI 调整课表 ---- */
+
+  function requireAi() {
+    if (!ai) throw badRequest('AI_UNAVAILABLE', '当前运行模式未启用 AI 服务（缺少数据目录）', 503);
+    return ai;
+  }
+
+  function hAiStatus(req, res) {
+    sendJson(res, 200, requireAi().status());
+  }
+
+  async function hAiSettings(req, res) {
+    const body = await readJson(req);
+    const patch = {};
+    for (const key of ['enabled', 'baseUrl', 'model', 'apiKey']) {
+      if (Object.prototype.hasOwnProperty.call(body, key)) patch[key] = body[key];
+    }
+    let status;
+    try {
+      status = requireAi().updateSettings(patch);
+    } catch (error) {
+      throw badRequest('INVALID_AI_SETTINGS', String(error?.message || error).slice(0, 200));
+    }
+    sendJson(res, 200, snapshotWith({ ai: status }));
+  }
+
+  async function hAiTest(req, res) {
+    sendJson(res, 200, await requireAi().test());
+  }
+
+  async function hAiParse(req, res) {
+    const body = await readJson(req);
+    const instruction = typeof body.instruction === 'string' ? body.instruction.trim() : '';
+    if (!instruction || instruction.length > 500) {
+      throw badRequest('INVALID_INSTRUCTION', '指令不能为空，且不超过 500 个字符');
+    }
+    sendJson(res, 200, await requireAi().parse(instruction));
+  }
+
+  async function hAiApply(req, res) {
+    const body = await readJson(req);
+    if (!Array.isArray(body.operations) || body.operations.length === 0) {
+      throw badRequest('INVALID_OPERATIONS', 'operations 必须是非空数组');
+    }
+    let result;
+    try {
+      result = await requireAi().apply(body.operations);
+    } catch (error) {
+      throw badRequest('AI_APPLY_FAILED', String(error?.message || error).slice(0, 200));
+    }
+    logEntry({
+      type: 'system',
+      level: 'info',
+      result: 'ok',
+      title: 'AI 调整课表',
+      detail: `${result.summary || '已应用调整'}（${Number(result.changed) || 0} 条变更）`,
+      source: 'ai',
+    });
+    sendJson(res, 200, { ...snapshot(), ...result });
+  }
+
+  async function hAiUndo(req, res) {
+    const result = await requireAi().undo();
+    if (result && result.ok) {
+      logEntry({
+        type: 'system',
+        level: 'info',
+        result: 'ok',
+        title: '撤销 AI 调整',
+        detail: '已恢复上一次 AI 调整前的作息表',
+        source: 'ai',
+      });
+    }
+    sendJson(res, 200, { ...snapshot(), ...result });
   }
 
   /* ---- 铃声 ---- */

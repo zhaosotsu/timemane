@@ -69,7 +69,7 @@
 
 | 方法 | 路径 | 用途 | 鉴权 |
 | --- | --- | --- | --- |
-| PATCH | `/api/settings` | 部分更新 `settings`（不允许写 `pinHash`；含可选的 `xiaomiTts` 对象） | 需 |
+| PATCH | `/api/settings` | 部分更新 `settings`（不允许写 `pinHash`；含可选的 `xiaomiTts`、`formalBell`、`ai` 对象） | 需 |
 | POST | `/api/settings/pin` | `{ pin, currentPin? }`；`pin: ""` 表示取消 PIN；设置时须 4–8 位数字 | 需 |
 
 ### 小爱云端语音播报（可选）
@@ -100,6 +100,27 @@
 | DELETE | `/api/schedules/:id` | 删除 | 需 |
 | POST | `/api/schedules/bulk` | 批量：`{ action: "enable"\|"disable"\|"delete"\|"shift"\|"bell"\|"volume", ids?, minutes?, bellId?, volume? }`；`shift` 平移时间（可为负）；`bell` 统一换铃声；`volume` 统一音量（0–100，`null` = 跟随全局） | 需 |
 | POST | `/api/schedules/template` | 从内置模板生成：`{ template: "primary"\|"middle"\|"high", replace? }` | 需 |
+| POST | `/api/timetable/preview` | 按节次计算整份作息（不落库）：`{ config }`；字段见 `src/core/timetable.js` 的 `TIMETABLE_DEFAULTS` | 需 |
+| POST | `/api/timetable/apply` | 生成并写入：`{ config, mode: "replace"\|"append" }`；同时记录 `settings.timetable` | 需 |
+| GET | `/api/audit` | 作息表体检：重复时间 / 铃声缺失 / 正式铃冲突 / 越界等 | 需 |
+
+> 说明：
+> - `/api/timetable/preview` 返回 `{ config, rows, warnings, summary:{periods,firstTime,lastTime}, existing, lastAppliedAt }`；`mode:"replace"` 会清空全部日程，`append` 保留现有日程。
+> - `/api/audit` 返回 `{ ok, level:"ok"\|"warn"\|"error", counts:{error,warn,info}, issues:[{level,code,message,scheduleId?,time?}] }`，检查项包括 `duplicate-time`、`missing-bell`、`disabled-summary`、`formal-duplicate`、`formal-collision`、`formal-overflow`、`formal-summary`。
+> - 正式铃由调度器派生，不是独立日程：`settings.formalBell = { enabled, offsetMinutes:1–15, bellId, volume:null\|0–100 }`；`runtime.today.formal = { enabled, offsetMinutes, bellId, count, skipped:[{scheduleId,name,time?,reason}] }`。
+
+### AI 调整课表（可选）
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| GET | `/api/ai/status` | AI 状态：`{ enabled, configured, hasKey, baseUrl, model, filePath }`（永远不返回 Key） | 需 |
+| PATCH | `/api/ai/settings` | `{ enabled?, baseUrl?, model?, apiKey? }`；`apiKey: ""` 清除；Key 存 `data/ai.json` | 需 |
+| POST | `/api/ai/test` | 测试大模型连通性 | 需 |
+| POST | `/api/ai/parse` | `{ instruction }`（≤500 字）→ `{ source: "llm"\|"local", ok, summary, operations, warnings }` | 需 |
+| POST | `/api/ai/apply` | `{ operations }` 应用变更（先预览再应用，可撤销） | 需 |
+| POST | `/api/ai/undo` | 撤销最近一次 AI 变更 | 需 |
+
+> 说明：`settings.ai.enabled / baseUrl / model` 存在状态里（会进入备份），**API Key 只存 `data/ai.json`**（不进入状态与导出的备份）；未启用、无 Key 或大模型调用失败时，`/api/ai/parse` 自动回退本地规则并返回 `source:"local"`；`/api/ai/apply` 为整体校验，任一操作非法则整体不应用（返回 `errors`）；`/api/ai/undo` 只保留最近一次快照，服务重启后失效。
 
 ### 铃声
 
@@ -148,7 +169,7 @@
 | GET / HEAD | `/audio/builtin/<file>` | `assets/bells/<file>` | 内置铃声；`Content-Type` 按扩展名（`.mp3` → `audio/mpeg`，`.wav` → `audio/wav`），支持 `Range: bytes=` |
 | GET / HEAD | `/audio/upload/<file>` | `data/bells/uploads/<file>` | 上传铃声；同样支持 Range |
 
-- 播放 URL 一律使用服务器**局域网 IP**（如 `http://192.168.1.106:8787/audio/builtin/builtin-class.mp3`），**不能**用 `127.0.0.1`。
+- 播放 URL 一律使用服务器**局域网 IP**（如 `http://192.168.1.100:8787/audio/builtin/builtin-class.mp3`），**不能**用 `127.0.0.1`。
 - 服务端优先推 mp3（`protocolInfo: http-get:*:audio/mpeg:*`），失败会尝试 wav 版本/空 metadata 重试（契约 §9.2）。
 
 ### 其他静态资源

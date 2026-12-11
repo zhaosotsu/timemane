@@ -97,6 +97,15 @@ export const BUILTIN_BELLS = [
     mp3: 'builtin-test.mp3',
     synth: { kind: 'beep', notes: [1000, 1000, 1000], beep: 0.15, gap: 0.4, gain: 0.6 },
   },
+  {
+    id: 'builtin-formal',
+    name: '正式铃',
+    desc: '两声同音钟声「叮—叮」，庄重明确；由「正式铃」规则在上课铃后 2 分钟自动播放',
+    durationMs: 2750,
+    wav: 'builtin-formal.wav',
+    mp3: 'builtin-formal.mp3',
+    synth: { kind: 'chime', notes: [523.25, 523.25], strike: 0.55, tail: 2.2, gain: 0.95 },
+  },
 ];
 
 /** 供后端使用的测试铃 id */

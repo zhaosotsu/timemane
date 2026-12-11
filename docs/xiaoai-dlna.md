@@ -16,7 +16,7 @@ TimeMane 用的是 **DLNA / UPnP** 里的「媒体渲染器（MediaRenderer）�
    服务器访问这个描述地址，拿到音箱的 `friendlyName`（名字）、`modelName`（型号）和 `AVTransport`（播放控制）、`RenderingControl`（音量控制）两个服务的地址。
 3. **下指令 + 拉流**
    服务器通过 SOAP 指令 `SetAVTransportURI` 告诉音箱「请播放这个地址的音频」，再发 `Play`。
-   音箱自己用 HTTP 到服务器上下载音频（服务器地址形如 `http://192.168.1.106:8787/audio/builtin/builtin-class.mp3`）。
+   音箱自己用 HTTP 到服务器上下载音频（服务器地址形如 `http://192.168.1.100:8787/audio/builtin/builtin-class.mp3`）。
 
 ```
 ┌──────────────┐   ① SSDP 广播找渲染器        ┌──────────────┐
@@ -38,7 +38,7 @@ TimeMane 用的是 **DLNA / UPnP** 里的「媒体渲染器（MediaRenderer）�
 | 手机要支持 DLNA 才能打铃 | ❌ 不需要。手机只是打开网页发指令，真正的推流是服务器做的；Android、iPhone 都可以当中控台 |
 | 是蓝牙播放 | ❌ 不是。蓝牙是另一条路（见「替代方案」），TimeMane 用的是 WiFi 上的 DLNA |
 | 服务器要把声音「传」给音箱 | ❌ 服务器只给一个 URL，音频是音箱自己来拉流 |
-| 用 `127.0.0.1` 也能推给音箱 | ❌ 不能。DLNA 播放地址必须是服务器的**局域网 IP**（如 `192.168.1.106`），程序会自动使用局域网 IP |
+| 用 `127.0.0.1` 也能推给音箱 | ❌ 不能。DLNA 播放地址必须是服务器的**局域网 IP**（如 `192.168.1.100`），程序会自动使用局域网 IP |
 
 ---
 

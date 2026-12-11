@@ -5,7 +5,7 @@
  * - 静态资源网络优先，失败回退缓存；版本号变更时清理旧缓存
  */
 
-const VERSION = '1.8.2';
+const VERSION = '1.9.0';
 const SHELL_CACHE = `tm-shell-v${VERSION}`;
 const PAGE_CACHE = `tm-page-v${VERSION}`;
 

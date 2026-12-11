@@ -111,6 +111,15 @@ function bellNameOf(state, bellId) {
   return bell ? bell.name : '（铃声缺失）';
 }
 
+/** 正式铃的展示名：把「第一节上课」改成「第一节正式铃」 */
+function formalNameOf(name) {
+  const base = String(name || '').trim();
+  if (!base) return '正式铃';
+  if (base.endsWith('上课')) return `${base.slice(0, -2)}正式铃`;
+  if (base.endsWith('正式铃')) return base;
+  return `${base}正式铃`;
+}
+
 /**
  * 某天要匹配的星期集合。
  * 周末调休上班（workday）时按「工作日课表」执行，即匹配任意 1-5 的日程，
@@ -196,6 +205,65 @@ export function buildDayPlan(state, date = new Date()) {
     });
   });
 
+  /* ---- 正式铃：每条「上课」日程响后 offsetMinutes 分钟再自动响一次 ---- */
+  const formalCfg = state?.settings?.formalBell || {};
+  const formalEnabled = formalCfg.enabled !== false;
+  const formalOffset = Number.isFinite(Number(formalCfg.offsetMinutes))
+    ? Math.max(1, Math.min(15, Math.round(Number(formalCfg.offsetMinutes))))
+    : 2;
+  const formalBellId = typeof formalCfg.bellId === 'string' && formalCfg.bellId ? formalCfg.bellId : 'builtin-formal';
+  const formalSkipped = [];
+  const formalItems = [];
+  if (formalEnabled) {
+    // 已被占用的时刻：避免正式铃和别的日程撞在同一分钟（会同时响、听不清）
+    const occupied = new Set(items.filter((it) => it.enabled).map((it) => it.minutes));
+    const takenByFormal = new Set();
+    for (const item of items) {
+      if (item.source !== 'schedule' || item.type !== 'class' || !item.enabled) continue;
+      const targetMinutes = item.minutes + formalOffset;
+      if (targetMinutes > 24 * 60 - 1) {
+        formalSkipped.push({ scheduleId: item.scheduleId, name: item.name, reason: '加上偏移后超出当天时间范围' });
+        continue;
+      }
+      if (occupied.has(targetMinutes)) {
+        formalSkipped.push({ scheduleId: item.scheduleId, name: item.name, time: minutesToTime(targetMinutes), reason: '与其它日程时间相同' });
+        continue;
+      }
+      if (takenByFormal.has(targetMinutes)) {
+        formalSkipped.push({ scheduleId: item.scheduleId, name: item.name, time: minutesToTime(targetMinutes), reason: '与另一条正式铃时间相同' });
+        continue;
+      }
+      takenByFormal.add(targetMinutes);
+      formalItems.push({
+        key: `formal:${item.scheduleId}`,
+        source: 'formal',
+        scheduleId: item.scheduleId,
+        parentKey: item.key,
+        time: minutesToTime(targetMinutes),
+        minutes: targetMinutes,
+        name: formalNameOf(item.name),
+        bellId: formalBellId,
+        bellName: bellNameOf(state, formalBellId),
+        type: 'formal',
+        typeLabel: TYPE_LABELS.formal,
+        targets: item.targets,
+        volume: formalCfg.volume === null || formalCfg.volume === undefined ? item.volume : formalCfg.volume,
+        enabled: true,
+        fired: firedSet.has(`formal:${item.scheduleId}`),
+        remark: item.remark,
+        derived: true,
+      });
+    }
+  }
+  const formalInfo = {
+    enabled: formalEnabled,
+    offsetMinutes: formalOffset,
+    bellId: formalBellId,
+    count: formalItems.length,
+    skipped: formalSkipped,
+  };
+  items.push(...formalItems);
+
   items.sort((a, b) => (a.minutes - b.minutes) || a.name.localeCompare(b.name, 'zh-CN'));
 
   return {
@@ -206,6 +274,7 @@ export function buildDayPlan(state, date = new Date()) {
     notes: eff.notes,
     override: eff.override,
     items,
+    formal: formalInfo,
   };
 }
 

@@ -29,6 +29,8 @@ export const TYPE_LABELS = {
   notice: '提示',
   emergency: '紧急',
   custom: '自定义',
+  /** 派生类型：不是可创建的日程类型，只用于展示「上课铃后自动响的正式铃」 */
+  formal: '正式铃',
 };
 
 /** 类型 → 默认内置铃声 */
@@ -72,6 +74,28 @@ export const DEFAULT_SETTINGS = {
     dids: [],
     prefix: '',
     suffix: '',
+  },
+  /**
+   * 正式铃：每条「上课」日程响后 offsetMinutes 分钟，自动再响一次正式铃。
+   * 由调度器派生，不占用日程表；关闭后只响原来的上课铃。
+   */
+  formalBell: {
+    enabled: true,
+    offsetMinutes: 2,
+    bellId: 'builtin-formal',
+    /** null = 跟随所属日程的音量 */
+    volume: null,
+  },
+  /** AI 调整课表（OpenAI 兼容接口；API Key 单独存在 data/ai.json，不进入状态/备份） */
+  ai: {
+    enabled: false,
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-chat',
+  },
+  /** 最近一次「按节次生成整份作息」的参数（供 AI 微调 / 再次生成） */
+  timetable: {
+    config: null,
+    appliedAt: '',
   },
 };
 
@@ -133,6 +157,35 @@ export function normalizeXiaomiTts(raw) {
     // 播报通道：mina = 小米官方云 TTS（推荐）；miot = 兼容旧设备的 MIoT play-text 动作
     channel,
   };
+}
+
+/** 归一化「正式铃」设置（上课铃后自动再响一次） */
+export function normalizeFormalBell(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  return {
+    enabled: asBool(src.enabled, DEFAULT_SETTINGS.formalBell.enabled),
+    offsetMinutes: asInt(src.offsetMinutes, DEFAULT_SETTINGS.formalBell.offsetMinutes, 1, 15),
+    bellId: asString(src.bellId, DEFAULT_SETTINGS.formalBell.bellId, 80) || DEFAULT_SETTINGS.formalBell.bellId,
+    volume: asNumberOrNull(src.volume, null, 0, 100),
+  };
+}
+
+/** 归一化「AI 调整课表」设置（API Key 存放在 data/ai.json，不进入状态与备份） */
+export function normalizeAiSettings(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const baseUrl = asString(src.baseUrl, DEFAULT_SETTINGS.ai.baseUrl, 200).replace(/\/+$/, '');
+  return {
+    enabled: asBool(src.enabled, false),
+    baseUrl: /^https?:\/\/\S+$/i.test(baseUrl) ? baseUrl : DEFAULT_SETTINGS.ai.baseUrl,
+    model: asString(src.model, DEFAULT_SETTINGS.ai.model, 80) || DEFAULT_SETTINGS.ai.model,
+  };
+}
+
+/** 归一化「节次作息生成参数」（结构由 timetable 模块解释，这里只做保留） */
+export function normalizeTimetableSettings(raw) {
+  const src = isPlainObject(raw) ? raw : {};
+  const config = isPlainObject(src.config) ? { ...src.config } : null;
+  return { config, appliedAt: asString(src.appliedAt, '', 40) };
 }
 
 /** 校验时间（输入允许 8:5 / 08:05，输出统一补零为 HH:MM） */
@@ -198,6 +251,15 @@ export function createState(bells = null, settings = {}) {
     ...DEFAULT_SETTINGS.xiaomiTts,
     ...(isPlainObject(settings.xiaomiTts) ? settings.xiaomiTts : {}),
     dids: Array.isArray(settings.xiaomiTts?.dids) ? [...settings.xiaomiTts.dids] : [],
+  };
+  mergedSettings.formalBell = {
+    ...DEFAULT_SETTINGS.formalBell,
+    ...(isPlainObject(settings.formalBell) ? settings.formalBell : {}),
+  };
+  mergedSettings.ai = { ...DEFAULT_SETTINGS.ai, ...(isPlainObject(settings.ai) ? settings.ai : {}) };
+  mergedSettings.timetable = {
+    ...DEFAULT_SETTINGS.timetable,
+    ...(isPlainObject(settings.timetable) ? settings.timetable : {}),
   };
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -299,7 +361,14 @@ export function normalizeState(raw, catalogBells = null, options = {}) {
     preferMp3: asBool(rs.preferMp3, DEFAULT_SETTINGS.preferMp3),
     theme: rs.theme === 'light' ? 'light' : 'dark',
     xiaomiTts: normalizeXiaomiTts(rs.xiaomiTts),
+    formalBell: normalizeFormalBell(rs.formalBell),
+    ai: normalizeAiSettings(rs.ai),
+    timetable: normalizeTimetableSettings(rs.timetable),
   };
+  // 正式铃引用的铃声必须存在；旧数据/被删铃声时回退
+  if (!bellIds.has(settings.formalBell.bellId)) {
+    settings.formalBell.bellId = bellIds.has('builtin-formal') ? 'builtin-formal' : defaultBellId;
+  }
 
   /* ---- 音箱 ---- */
   const seenSpeakerIds = new Set();

@@ -135,7 +135,7 @@ test('health / auth / state 基础快照', async () => {
   assert.equal(snapshot.data.state.settings.pinEnabled, false);
   assert.equal(snapshot.data.runtime.auth.pinEnabled, false);
   assert.ok(Array.isArray(snapshot.data.state.bells));
-  assert.equal(snapshot.data.state.bells.length, 9);
+  assert.equal(snapshot.data.state.bells.length, 10);
   assert.equal(snapshot.data.runtime.today.date, todayKey());
   assert.ok(Array.isArray(snapshot.data.runtime.next));
   assert.equal(snapshot.data.runtime.server.port, instance.port);
@@ -824,4 +824,141 @@ test('额外端口别名（如 80）：同一套接口可访问', async () => {
     await extraInstance.close();
     fs.rmSync(extraDir, { recursive: true, force: true });
   }
+});
+/* ------------------------------------------------------------------ */
+/* v1.9.0：正式铃 / 节次生成 / 体检 / AI 调整                          */
+/* ------------------------------------------------------------------ */
+
+test('正式铃设置：可开关、改偏移与铃声；非法铃声返回 400', async () => {
+  const snapshot = await call('GET', '/api/state');
+  const original = snapshot.data.state.settings.formalBell;
+  assert.ok(original);
+  assert.equal(typeof original.enabled, 'boolean');
+
+  const patched = await call('PATCH', '/api/settings', {
+    body: { formalBell: { enabled: false, offsetMinutes: 3, volume: 40 } },
+  });
+  assert.equal(patched.status, 200);
+  const fb = patched.data.state.settings.formalBell;
+  assert.equal(fb.enabled, false);
+  assert.equal(fb.offsetMinutes, 3);
+  assert.equal(fb.volume, 40);
+  assert.equal(fb.bellId, original.bellId);
+
+  const bad = await call('PATCH', '/api/settings', { body: { formalBell: { bellId: 'not-exist' } } });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.data.error.code, 'INVALID_BELL');
+
+  const restored = await call('PATCH', '/api/settings', { body: { formalBell: original } });
+  assert.equal(restored.status, 200);
+});
+
+test('运行时：今日计划给出正式铃派生统计', async () => {
+  const snapshot = await call('GET', '/api/state');
+  const formal = snapshot.data.runtime.today.formal;
+  assert.ok(formal);
+  assert.equal(typeof formal.enabled, 'boolean');
+  assert.equal(typeof formal.offsetMinutes, 'number');
+  assert.ok(Array.isArray(formal.skipped));
+});
+
+test('节次生成：preview 不落库，apply 写入并记录参数，audit 可体检', async () => {
+  const config = {
+    wakeTime: '06:30',
+    readingStart: '07:00',
+    readingMinutes: 40,
+    morningStart: '07:50',
+    morningPeriods: 2,
+    periodMinutes: 40,
+    breakMinutes: 10,
+    activityEnabled: false,
+    includeLunch: false,
+    noonStart: '12:40',
+    noonEnd: '13:40',
+    afternoonStart: '13:50',
+    afternoonPeriods: 2,
+    dismissTime: '17:30',
+    eveningEnabled: false,
+    lightsOut: '22:00',
+    days: [1, 2, 3, 4, 5],
+  };
+  const before = await call('GET', '/api/state');
+  const beforeCount = before.data.state.schedules.length;
+
+  const preview = await call('POST', '/api/timetable/preview', { body: { config } });
+  assert.equal(preview.status, 200);
+  assert.ok(preview.data.rows.length >= 8);
+  assert.equal(preview.data.existing, beforeCount);
+  for (const row of preview.data.rows) {
+    assert.ok(/^\d{2}:\d{2}$/.test(row.time));
+    assert.equal(typeof row.name, 'string');
+    assert.equal(typeof row.type, 'string');
+  }
+  const afterPreview = await call('GET', '/api/state');
+  assert.equal(afterPreview.data.state.schedules.length, beforeCount);
+
+  const applied = await call('POST', '/api/timetable/apply', { body: { config, mode: 'append' } });
+  assert.equal(applied.status, 200);
+  assert.equal(applied.data.created, preview.data.rows.length);
+  assert.equal(applied.data.removed, 0);
+  assert.equal(applied.data.state.schedules.length, beforeCount + preview.data.rows.length);
+  assert.ok(applied.data.state.settings.timetable.appliedAt);
+
+  const audit = await call('GET', '/api/audit');
+  assert.equal(audit.status, 200);
+  assert.equal(typeof audit.data.level, 'string');
+  assert.ok(audit.data.counts && typeof audit.data.counts.error === 'number');
+  assert.ok(Array.isArray(audit.data.issues));
+
+  // 清理：删掉本次追加的日程
+  const addedIds = applied.data.state.schedules
+    .filter((s) => s.remark === '节次生成')
+    .map((s) => s.id);
+  for (const id of addedIds) {
+    await call('DELETE', `/api/schedules/${encodeURIComponent(id)}`);
+  }
+  const cleaned = await call('GET', '/api/state');
+  assert.equal(cleaned.data.state.schedules.length, beforeCount);
+});
+
+test('AI 状态与设置：未配置 Key 时也可用本地规则；非法 baseUrl 报错', async () => {
+  const status = await call('GET', '/api/ai/status');
+  assert.equal(status.status, 200);
+  assert.equal(typeof status.data.enabled, 'boolean');
+  assert.equal(typeof status.data.hasKey, 'boolean');
+  assert.equal(typeof status.data.baseUrl, 'string');
+  assert.equal(status.data.apiKey, undefined);
+
+  const bad = await call('PATCH', '/api/ai/settings', { body: { baseUrl: 'ftp://example.com' } });
+  assert.equal(bad.status, 400);
+  assert.equal(bad.data.error.code, 'INVALID_AI_SETTINGS');
+});
+
+test('AI 调整：本地规则解析 → 预览 → 应用 → 撤销', async () => {
+  const before = await call('GET', '/api/state');
+  const original = before.data.state.schedules.map((s) => ({ id: s.id, time: s.time }));
+  assert.ok(original.length > 0);
+
+  const parsed = await call('POST', '/api/ai/parse', { body: { instruction: '所有铃声顺延 5 分钟' } });
+  assert.equal(parsed.status, 200);
+  assert.equal(parsed.data.source, 'local');
+  assert.equal(parsed.data.ok, true);
+  assert.ok(Array.isArray(parsed.data.operations) && parsed.data.operations.length > 0);
+
+  const applied = await call('POST', '/api/ai/apply', { body: { operations: parsed.data.operations } });
+  assert.equal(applied.status, 200);
+  assert.equal(applied.data.ok, true);
+  assert.ok(applied.data.changed > 0);
+  assert.ok(applied.data.state);
+
+  const undone = await call('POST', '/api/ai/undo', { body: {} });
+  assert.equal(undone.status, 200);
+  assert.equal(undone.data.ok, true);
+  const restored = new Map(undone.data.state.schedules.map((s) => [s.id, s.time]));
+  for (const item of original) {
+    assert.equal(restored.get(item.id), item.time);
+  }
+
+  const badInstruction = await call('POST', '/api/ai/parse', { body: { instruction: '' } });
+  assert.equal(badInstruction.status, 400);
 });

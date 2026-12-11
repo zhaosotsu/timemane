@@ -9,16 +9,18 @@ import {
   hmToMinutes,
   fmtDuration,
   WEEKDAY_CN,
+  debounce,
 } from '../util.js';
 import { icon } from '../icons.js';
 import { api } from '../api.js';
-import { getState, applySnapshot, store } from '../store.js';
+import { getState, getRuntime, applySnapshot, store } from '../store.js';
 import {
   bellLabel,
   findBell,
   findSpeaker,
   targetLabels,
   SCHEDULE_TYPE_LABEL,
+  OVERRIDE_KIND_LABEL,
 } from '../model.js';
 import {
   badge,
@@ -26,6 +28,7 @@ import {
   confirmDialog,
   emptyState,
   formRow,
+  loadingBlock,
   openModal,
   openPopover,
   pageHead,
@@ -45,6 +48,119 @@ export const title = '作息表';
 /** 当前批量选择（模块级，跨快照刷新保留） */
 const selection = new Set();
 let lastPlayedBellId = null;
+
+/* ==========================================================================
+   v1.9：正式铃状态 / 按节次生成 / 作息校验 / AI 调整课表
+   ========================================================================== */
+
+/** 作息生成默认参数（与 src/core/timetable.js 的 TIMETABLE_DEFAULTS 保持一致） */
+const TIMETABLE_DEFAULTS = {
+  wakeTime: '06:30',
+  readingStart: '07:00',
+  readingMinutes: 40,
+  includeReading: true,
+  includePreFirst: false,
+  preMinutes: 10,
+  morningStart: '07:50',
+  morningPeriods: 4,
+  periodMinutes: 45,
+  breakMinutes: 10,
+  /** 第几节之后用「大课间」（0=关闭） */
+  longBreakAfterPeriod: 2,
+  longBreakMinutes: 40,
+  activityEnabled: true,
+  activityAt: '09:50',
+  activityName: '课间操',
+  includeLunch: false,
+  lunchTime: '11:50',
+  noonStart: '12:40',
+  noonEnd: '13:40',
+  afternoonStart: '13:50',
+  afternoonPeriods: 3,
+  afternoonActivityEnabled: true,
+  afternoonActivityAt: '16:40',
+  afternoonActivityName: '课外活动',
+  dismissTime: '17:30',
+  eveningEnabled: true,
+  eveningStart: '18:40',
+  eveningPeriods: 3,
+  eveningPeriodMinutes: 50,
+  eveningBreakMinutes: 10,
+  lightsOut: '22:00',
+  days: [1, 2, 3, 4, 5],
+};
+
+/** AI 一句话示例（点击填入输入框） */
+const AI_EXAMPLES = [
+  '所有铃声顺延 5 分钟',
+  '明天放假',
+  '课间改成 10 分钟',
+  '打开正式铃',
+  '把第三节上课改到 10:10',
+];
+
+/** AI diff 中日程字段的中文名 */
+const AI_FIELD_LABELS = {
+  name: '名称',
+  time: '时间',
+  days: '执行星期',
+  bellId: '铃声',
+  type: '类型',
+  enabled: '启用状态',
+  volume: '音量',
+};
+
+/** AI 调整课表的页面内状态（模块级，跨快照刷新保留预览结果） */
+const aiState = {
+  instruction: '',
+  /** api.aiParse 的返回结果 */
+  parse: null,
+  /** 最近一次应用后的摘要 */
+  applied: null,
+  canUndo: false,
+  error: '',
+};
+
+/** 最近一次 AI 应用记录（sessionStorage：刷新页面后仍能撤销） */
+const AI_APPLIED_KEY = 'timemane-ai-applied';
+try {
+  const storedApplied = JSON.parse(sessionStorage.getItem(AI_APPLIED_KEY) || 'null');
+  if (storedApplied && storedApplied.summary) {
+    aiState.applied = { summary: storedApplied.summary };
+    aiState.canUndo = true;
+  }
+} catch {
+  /* 隐私模式下存储不可用，忽略 */
+}
+
+/** 记录/清除「可撤销」的应用摘要 */
+function rememberAiApplied(summary) {
+  aiState.applied = summary ? { summary } : null;
+  aiState.canUndo = Boolean(summary);
+  try {
+    if (summary) sessionStorage.setItem(AI_APPLIED_KEY, JSON.stringify({ summary, at: Date.now() }));
+    else sessionStorage.removeItem(AI_APPLIED_KEY);
+  } catch {
+    /* 忽略存储失败 */
+  }
+}
+
+/** AI 服务状态缓存（避免每次渲染都请求） */
+let aiStatusCache = null;
+let aiStatusRequested = false;
+let aiStatusFailed = false;
+
+/** 正式铃设置（带默认值，兼容旧状态） */
+function formalBellOf(state) {
+  const raw = state?.settings?.formalBell || {};
+  const offset = Number(raw.offsetMinutes);
+  return {
+    enabled: raw.enabled !== false,
+    offsetMinutes: Number.isFinite(offset) ? offset : 2,
+    bellId: raw.bellId || 'builtin-formal',
+    volume: raw.volume === null || raw.volume === undefined ? null : Number(raw.volume),
+  };
+}
 
 /* ------------------------------------------------------- 音量 / 时间小工具 */
 
@@ -359,12 +475,16 @@ export function render(view, ctx) {
   view.append(
     pageHead({
       title: '作息表',
-      desc: '按星期与调休日历自动打铃；支持行内快速调整、批量换铃/设音量、整体平移与模板生成',
+      desc: '按星期与调休日历自动打铃；支持行内快速调整、批量换铃/设音量、整体平移、按节次生成与 AI 调整',
       actions: [
+        h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => openAuditDialog() }, icon('shield', 16), '校验作息表'),
+        h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => openTimetableDialog() }, icon('clock', 16), '按节次生成'),
         h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => openTemplateDialog(ctx) }, icon('template', 16), '从模板生成'),
         h('button', { class: 'btn btn-primary', type: 'button', onClick: () => openEditor(null, ctx) }, icon('plus', 16), '新增日程'),
       ],
     }),
+    schedulesStatusBar(state, ctx),
+    aiAdjustCard(state, ctx),
     card({
       className: 'schedules-card',
       children: [
@@ -372,12 +492,44 @@ export function render(view, ctx) {
         schedules.length ? list(schedules, state, ctx) : emptyState({
           iconName: 'schedule',
           title: '作息表还是空的',
-          desc: '可以手动新增日程，或使用小学/初中/高中模板一键生成。',
-          actionLabel: '从模板生成',
-          onAction: () => openTemplateDialog(ctx),
+          desc: '可以手动新增日程，或使用「按节次生成」/「从模板生成」快速建好一整天的铃声。',
+          actionLabel: '按节次生成',
+          onAction: () => openTimetableDialog(),
         }),
       ],
     }),
+  );
+}
+
+/* -------------------------------------------------------- 正式铃状态信息条 */
+
+/** 页面头部：正式铃状态 chip（点击跳到设置页） */
+function schedulesStatusBar(state, ctx) {
+  const formal = formalBellOf(state);
+  const runtime = getRuntime();
+  const todayFormal = runtime?.today?.formal;
+  const derivedCount = Number.isFinite(todayFormal?.count) ? todayFormal.count : null;
+  const enabledText = formal.enabled
+    ? `正式铃：上课后 ${formal.offsetMinutes} 分钟（已开启${derivedCount ? `，今日派生 ${derivedCount} 条` : ''}）`
+    : '正式铃：已关闭';
+  const chip = h('button', {
+    class: `formal-chip${formal.enabled ? ' is-on' : ' is-off'}`,
+    type: 'button',
+    title: '点击到「设置」调整正式铃',
+    onClick: () => ctx.navigate('settings'),
+  },
+  icon(formal.enabled ? 'bell' : 'mute', 15),
+  h('span', { text: enabledText }),
+  icon('chevronRight', 12),
+  );
+  const skipped = Array.isArray(todayFormal?.skipped) ? todayFormal.skipped : [];
+  return h('div', { class: 'schedules-info-bar' },
+    chip,
+    h('span', { class: 'muted small schedules-info-hint' },
+      skipped.length
+        ? `今日有 ${skipped.length} 条正式铃被跳过：${skipped.slice(0, 2).map((item) => `${item.name || '日程'}（${item.reason || '冲突'}）`).join('；')}`
+        : '正式铃由调度器自动派生，作息表里不需要手动添加',
+    ),
   );
 }
 
@@ -569,7 +721,10 @@ function row(schedule, state, ctx) {
     onClick: (event) => openVolumeQuick(event.currentTarget, schedule),
   }, icon('volume', 13), h('span', { class: 'meta-btn-text', text: volumeText(state, schedule) }), icon('chevronDown', 11));
 
-  return h('div', { class: `schedule-row ${schedule.enabled === false ? 'is-disabled' : ''} ${checked ? 'is-selected' : ''}`.trim() },
+  return h('div', {
+    class: `schedule-row ${schedule.enabled === false ? 'is-disabled' : ''} ${checked ? 'is-selected' : ''}`.trim(),
+    dataset: { scheduleId: schedule.id },
+  },
     h('div', { class: 'sched-check' }, checkbox),
     h('div', { class: 'sched-time' }, timeBtn, h('span', { class: `type-tag type-${schedule.type || 'custom'}`, text: typeLabel })),
     h('div', { class: 'sched-main' },
@@ -1118,4 +1273,1006 @@ function openShiftDialog(ctx) {
     selection.clear();
     modal.close();
   });
+}
+
+/* ==========================================================================
+   AI 调整课表（解析 → 预览 → 应用 / 撤销）
+   ========================================================================== */
+
+/** 读取 AI 服务状态（仅请求一次；失败后不在本页反复重试） */
+function ensureAiStatus(ctx) {
+  if (aiStatusCache || aiStatusRequested || aiStatusFailed) return;
+  aiStatusRequested = true;
+  api.aiStatus()
+    .then((data) => {
+      aiStatusCache = data || null;
+      aiStatusRequested = false;
+      ctx.rerender();
+    })
+    .catch(() => {
+      aiStatusRequested = false;
+      aiStatusFailed = true;
+    });
+}
+
+/** AI 配置提示文案 */
+function aiHintText(settings, status) {
+  if (aiStatusFailed) return 'AI 服务状态不可用，解析将使用本地规则（不联网）';
+  if (!status) return '正在读取 AI 配置…';
+  if (!status.enabled || !status.configured) return '未配置大模型，正在用本地规则解析（不联网）';
+  return `AI 已启用：${status.model || settings.ai?.model || '默认模型'}${status.baseUrl ? ` · ${status.baseUrl}` : ''}`;
+}
+
+function aiAdjustCard(state, ctx) {
+  ensureAiStatus(ctx);
+  const settings = state.settings || {};
+
+  const textarea = h('textarea', {
+    class: 'input ai-textarea',
+    rows: '3',
+    placeholder: '例如：所有铃声顺延 5 分钟 / 明天放假 / 课间改成 10 分钟 / 打开正式铃',
+    'aria-label': '用一句话描述要调整的内容',
+    onInput: (event) => { aiState.instruction = event.target.value; },
+  });
+  textarea.value = aiState.instruction || '';
+
+  const exampleChips = h('div', { class: 'quick-chips ai-examples' },
+    h('span', { class: 'ai-examples-label', text: '示例：' }),
+    AI_EXAMPLES.map((text) => h('button', {
+      class: 'quick-chip',
+      type: 'button',
+      onClick: () => {
+        textarea.value = text;
+        aiState.instruction = text;
+        textarea.focus();
+      },
+    }, text)),
+  );
+
+  const parseBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('discover', 15), '解析');
+  parseBtn.addEventListener('click', async () => {
+    const instruction = textarea.value.trim();
+    if (!instruction) {
+      toast('请先输入要调整的内容', { type: 'warn' });
+      textarea.focus();
+      return;
+    }
+    setBusy(parseBtn, true);
+    try {
+      const result = await api.aiParse(instruction);
+      aiState.instruction = instruction;
+      aiState.parse = result || null;
+      aiState.applied = null;
+      aiState.error = '';
+      const status = aiStatusCache;
+      if (result && result.source === 'local' && !(status && status.configured)) {
+        toast('未配置大模型，已用本地规则解析', { type: 'info', timeout: 2200 });
+      }
+      ctx.rerender();
+    } catch (error) {
+      aiState.error = error?.message || '解析失败';
+      aiState.parse = null;
+      toastError(error);
+      ctx.rerender();
+    } finally {
+      setBusy(parseBtn, false);
+    }
+  });
+
+  const undoBtn = aiState.canUndo && !aiState.applied ? makeUndoAiButton(ctx) : null;
+
+  return card({
+    title: 'AI 调整课表',
+    desc: '用一句话改课表（AI 或本地规则解析，先预览再应用）',
+    iconName: 'edit',
+    className: 'ai-card',
+    actions: [badge(aiStatusCache?.configured ? 'AI 已就绪' : '本地规则', aiStatusCache?.configured ? 'ok' : 'neutral')],
+    children: [
+      textarea,
+      exampleChips,
+      h('div', { class: 'ai-actions' },
+        parseBtn,
+        h('span', { class: 'ai-hint muted small', text: aiHintText(settings, aiStatusCache) }),
+        h('span', { class: 'toolbar-spacer' }),
+        undoBtn,
+        h('button', {
+          class: 'link-btn',
+          type: 'button',
+          onClick: () => ctx.navigate('settings'),
+        }, '去设置 AI 接口'),
+      ),
+      aiResultSection(state, ctx),
+    ],
+  });
+}
+
+/** AI 解析结果区（来源 / 摘要 / diff 预览 / 应用按钮） */
+function aiResultSection(state, ctx) {
+  const nodes = [];
+  if (aiState.error) nodes.push(aiBanner('danger', aiState.error));
+  if (aiState.applied) nodes.push(aiAppliedBanner(ctx));
+
+  const parse = aiState.parse;
+  if (!parse) {
+    if (!nodes.length) {
+      nodes.push(h('p', { class: 'muted small ai-empty', text: '输入一句话后点「解析」，这里会显示解析来源、变更预览与警告。' }));
+    }
+    return h('div', { class: 'ai-result' }, nodes);
+  }
+
+  const sourceBadge = parse.source === 'llm'
+    ? badge('AI 解析', 'info', 'sync')
+    : badge('本地规则', 'neutral', 'template');
+  const operations = Array.isArray(parse.operations) ? parse.operations : [];
+  const warnings = Array.isArray(parse.warnings) ? parse.warnings : [];
+  const preview = operations.length ? buildAiPreview(state, operations) : null;
+
+  nodes.push(h('div', { class: 'ai-result-head' },
+    sourceBadge,
+    h('span', { class: 'ai-summary', text: parse.summary || (operations.length ? `解析出 ${operations.length} 个操作` : '没有解析出可执行的变更') }),
+    h('span', { class: 'muted small', text: `共 ${operations.length} 个操作` }),
+  ));
+  if (warnings.length) nodes.push(aiBanner('warn', warnings.join('；')));
+  if (parse.message && operations.length === 0) nodes.push(aiBanner('info', parse.message));
+  if (!operations.length) {
+    nodes.push(h('p', { class: 'muted small', text: '可以换一种说法再试，或到「设置 → AI 调整课表」确认接口配置。' }));
+    return h('div', { class: 'ai-result' }, nodes);
+  }
+
+  if (preview) nodes.push(renderAiPreview(state, preview));
+
+  const applyBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '应用变更');
+  applyBtn.addEventListener('click', async () => {
+    setBusy(applyBtn, true);
+    try {
+      const res = await api.aiApply(operations);
+      if (res && res.ok === false) {
+        const message = Array.isArray(res.errors) && res.errors.length
+          ? res.errors.join('；')
+          : (res.message || '应用失败');
+        throw new Error(message);
+      }
+      if (res && res.state) applySnapshot(res, 'mutation');
+      const summary = (res && res.summary) || parse.summary || '已应用调整';
+      rememberAiApplied(summary);
+      aiState.parse = null;
+      aiState.error = '';
+      toast(`已应用：${summary}`, { type: 'success' });
+      ctx.rerender();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(applyBtn, false);
+    }
+  });
+  nodes.push(h('div', { class: 'ai-apply-row' },
+    applyBtn,
+    h('span', { class: 'ai-apply-hint muted small', text: '应用后会写入日志，可在上方一键撤销' }),
+  ));
+  return h('div', { class: 'ai-result' }, nodes);
+}
+
+/** 已应用提示条（含撤销按钮） */
+function aiAppliedBanner(ctx) {
+  return h('div', { class: 'ai-applied' },
+    icon('ok', 16),
+    h('span', { class: 'ai-applied-text', text: `已应用：${aiState.applied.summary}` }),
+    h('span', { class: 'toolbar-spacer' }),
+    makeUndoAiButton(ctx),
+  );
+}
+
+function makeUndoAiButton(ctx) {
+  const btn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('shift', 15), '撤销上次调整');
+  btn.addEventListener('click', async () => {
+    setBusy(btn, true);
+    try {
+      const res = await api.aiUndo();
+      if (res && res.ok === false) throw new Error(res.message || '撤销失败');
+      if (res && res.state) applySnapshot(res, 'mutation');
+      rememberAiApplied(null);
+      toast('已撤销上次调整', { type: 'success' });
+      ctx.rerender();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(btn, false);
+    }
+  });
+  return btn;
+}
+
+/** 统一提示条 */
+function aiBanner(tone, text) {
+  const iconName = tone === 'danger' ? 'error' : tone === 'warn' ? 'warn' : 'info';
+  return h('div', { class: `ai-banner ai-banner-${tone}` },
+    icon(iconName, 15),
+    h('span', { text: String(text || '') }),
+  );
+}
+
+/** diff 预览渲染（每类最多展示 8 条，避免长列表淹没按钮） */
+const AI_DIFF_MAX_LINES = 8;
+
+function capDiffLines(lines) {
+  if (lines.length <= AI_DIFF_MAX_LINES) return lines;
+  const hidden = lines.length - AI_DIFF_MAX_LINES;
+  return [
+    ...lines.slice(0, AI_DIFF_MAX_LINES),
+    h('p', { class: 'ai-diff-more muted small', text: `…还有 ${hidden} 条，应用后可在作息表中查看` }),
+  ];
+}
+
+function renderAiPreview(state, preview) {
+  const { diff, notes } = preview;
+  const groups = [];
+  const added = diff.added.map((item) => aiDiffLine('added', '+', `${item.time} ${item.name}`, scheduleMetaText(state, item)));
+  const removed = diff.removed.map((item) => aiDiffLine('removed', '−', `${item.time} ${item.name}`, ''));
+  const updated = diff.updated.map((item) => aiUpdatedLine(state, item));
+  const calendar = diff.calendar.map((item) => aiCalendarLine(item));
+  const settings = diff.settings.map((item) => aiSettingsLine(item));
+  if (added.length) groups.push(aiDiffGroup('新增日程', capDiffLines(added)));
+  if (removed.length) groups.push(aiDiffGroup('删除日程', capDiffLines(removed)));
+  if (updated.length) groups.push(aiDiffGroup('修改日程', capDiffLines(updated)));
+  if (calendar.length) groups.push(aiDiffGroup('日历调整', capDiffLines(calendar)));
+  if (settings.length) groups.push(aiDiffGroup('设置变更', capDiffLines(settings)));
+  if (notes.length) {
+    groups.push(h('div', { class: 'ai-diff-group ai-diff-notes' },
+      notes.map((note) => h('p', { class: 'muted small', text: `提示：${note}` })),
+    ));
+  }
+  if (!groups.length) return h('p', { class: 'muted small', text: '解析结果没有可预览的变更。' });
+  return h('div', { class: 'ai-diff' }, groups);
+}
+
+function aiDiffGroup(title, lines) {
+  if (!lines.length) return null;
+  return h('div', { class: 'ai-diff-group' },
+    h('div', { class: 'ai-diff-group-title', text: title }),
+    h('div', { class: 'ai-diff-lines' }, lines),
+  );
+}
+
+function aiDiffLine(kind, sign, main, meta) {
+  return h('div', { class: `ai-diff-line is-${kind}` },
+    h('span', { class: 'ai-diff-sign', text: sign }),
+    h('span', { class: 'ai-diff-main', text: main }),
+    meta ? h('span', { class: 'ai-diff-meta', text: meta }) : null,
+  );
+}
+
+function aiUpdatedLine(state, entry) {
+  const fields = Array.isArray(entry.fields) ? entry.fields : [];
+  return h('div', { class: 'ai-diff-line is-updated' },
+    h('span', { class: 'ai-diff-sign', text: '~' }),
+    h('div', { class: 'ai-updated-body' },
+      h('span', { class: 'ai-diff-main', text: `${entry.after?.time || entry.before?.time || ''} ${entry.name || entry.after?.name || ''}` }),
+      h('div', { class: 'ai-diff-fields' }, fields.map((field) => h('span', { class: 'ai-diff-field' },
+        h('span', { class: 'ai-field-label', text: `${AI_FIELD_LABELS[field] || field}：` }),
+        h('span', { class: 'ai-field-before', text: formatAiValue(state, field, entry.before?.[field]) }),
+        h('span', { class: 'ai-field-arrow', text: ' → ' }),
+        h('span', { class: 'ai-field-after', text: formatAiValue(state, field, entry.after?.[field]) }),
+      ))),
+    ),
+  );
+}
+
+function aiCalendarLine(entry) {
+  const kindLabel = OVERRIDE_KIND_LABEL[entry.kind] || entry.kind || '调整';
+  if (entry.action === 'remove') {
+    return aiDiffLine('removed', '−', `移除 ${entry.date} 的日历调整`, '');
+  }
+  const meta = entry.action === 'update' && entry.before
+    ? `原为 ${OVERRIDE_KIND_LABEL[entry.before.kind] || entry.before.kind || '调整'}`
+    : '';
+  return aiDiffLine(entry.action === 'add' ? 'added' : 'updated', entry.action === 'add' ? '+' : '~',
+    `${entry.date} 标记为${kindLabel}${entry.name ? `（${entry.name}）` : ''}`, meta);
+}
+
+function aiSettingsLine(entry) {
+  if (entry.key === 'formalBell') {
+    const before = entry.before || {};
+    const after = entry.after || {};
+    const parts = [`${before.enabled !== false ? '开启' : '关闭'} → ${after.enabled !== false ? '开启' : '关闭'}`];
+    if (Number(before.offsetMinutes) !== Number(after.offsetMinutes)) {
+      parts.push(`延后 ${Number(before.offsetMinutes) || 2} → ${Number(after.offsetMinutes) || 2} 分钟`);
+    }
+    return aiDiffLine('updated', '~', `正式铃：${parts.join('，')}`, '');
+  }
+  if (entry.key === 'timetable') return aiDiffLine('updated', '~', '节次配置：已更新', '');
+  return aiDiffLine('updated', '~', `设置 ${entry.key}：已更新`, '');
+}
+
+function scheduleMetaText(state, schedule) {
+  const parts = [SCHEDULE_TYPE_LABEL[schedule.type] || schedule.type || '日程'];
+  if (schedule.bellId) parts.push(bellLabel(state, schedule.bellId));
+  if (Array.isArray(schedule.days) && schedule.days.length && schedule.days.length < 7) {
+    parts.push(daysChipText(schedule.days));
+  }
+  return parts.join(' · ');
+}
+
+function formatAiValue(state, field, value) {
+  if (field === 'days') return daysChipText(value);
+  if (field === 'bellId') return bellLabel(state, value);
+  if (field === 'type') return SCHEDULE_TYPE_LABEL[value] || value || '—';
+  if (field === 'enabled') return value === false ? '停用' : '启用';
+  if (field === 'volume') return value === null || value === undefined ? '跟随默认' : `${value}%`;
+  if (value === null || value === undefined || value === '') return '—';
+  return String(value);
+}
+
+/**
+ * 前端本地估算 AI 变更 diff（仅用于预览展示，最终以服务端 aiApply 返回的 diff 为准）
+ * 覆盖 shift / setTime / setBell / setVolume / enable / disable / delete /
+ * addSchedule / calendar / calendarRemove / formalBell / regenerateTimetable。
+ */
+function buildAiPreview(state, operations) {
+  const diff = { added: [], updated: [], removed: [], calendar: [], settings: [] };
+  const notes = [];
+  const schedules = (state.schedules || []).map((item) => ({
+    ...item,
+    days: Array.isArray(item.days) ? [...item.days] : [],
+  }));
+  const byId = new Map(schedules.map((item) => [item.id, item]));
+  const settings = {
+    ...(state.settings || {}),
+    formalBell: { ...(state.settings?.formalBell || {}) },
+  };
+  const overrides = (state.calendar?.overrides || []).map((item) => ({ ...item }));
+
+  const pick = (schedule) => ({
+    id: schedule.id,
+    name: schedule.name,
+    time: schedule.time,
+    days: Array.isArray(schedule.days) ? [...schedule.days] : [],
+    bellId: schedule.bellId,
+    type: schedule.type,
+    enabled: schedule.enabled !== false,
+    volume: schedule.volume === null || schedule.volume === undefined ? null : schedule.volume,
+  });
+  const markUpdated = (before, after) => {
+    const fields = ['name', 'time', 'days', 'bellId', 'type', 'enabled', 'volume']
+      .filter((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
+    if (!fields.length) return;
+    diff.updated.push({ id: after.id, name: after.name, before: pick(before), after: pick(after), fields });
+  };
+  const shiftedTime = (time, delta) => {
+    const minutes = hmToMinutes(time);
+    if (minutes === null) return null;
+    const next = minutes + delta;
+    if (next < 0 || next > 23 * 60 + 59) return null;
+    return `${String(Math.floor(next / 60)).padStart(2, '0')}:${String(next % 60).padStart(2, '0')}`;
+  };
+  const matchesScope = (schedule, scope) => {
+    if (!scope || typeof scope !== 'object') return true;
+    if (Array.isArray(scope.ids) && scope.ids.length && !scope.ids.includes(schedule.id)) return false;
+    if (Array.isArray(scope.types) && scope.types.length && !scope.types.includes(schedule.type)) return false;
+    const minutes = hmToMinutes(schedule.time);
+    if (minutes === null) return false;
+    if (scope.fromTime && hmToMinutes(scope.fromTime) !== null && minutes < hmToMinutes(scope.fromTime)) return false;
+    if (scope.toTime && hmToMinutes(scope.toTime) !== null && minutes > hmToMinutes(scope.toTime)) return false;
+    return true;
+  };
+
+  for (const operation of operations) {
+    if (!operation || typeof operation !== 'object') continue;
+    switch (operation.op) {
+      case 'shift': {
+        const delta = Math.round(Number(operation.minutes) || 0);
+        for (const schedule of schedules) {
+          if (!matchesScope(schedule, operation.scope)) continue;
+          const next = shiftedTime(schedule.time, delta);
+          if (!next) {
+            notes.push(`「${schedule.name}」（${schedule.time}）平移后可能超出当天范围`);
+            continue;
+          }
+          const before = pick(schedule);
+          schedule.time = next;
+          markUpdated(before, schedule);
+        }
+        break;
+      }
+      case 'setTime': {
+        const schedule = byId.get(operation.id);
+        if (!schedule) break;
+        const before = pick(schedule);
+        schedule.time = String(operation.time || schedule.time).slice(0, 5);
+        markUpdated(before, schedule);
+        break;
+      }
+      case 'setBell': {
+        for (const id of operation.ids || []) {
+          const schedule = byId.get(id);
+          if (!schedule) continue;
+          const before = pick(schedule);
+          schedule.bellId = operation.bellId;
+          markUpdated(before, schedule);
+        }
+        break;
+      }
+      case 'setVolume': {
+        for (const id of operation.ids || []) {
+          const schedule = byId.get(id);
+          if (!schedule) continue;
+          const before = pick(schedule);
+          schedule.volume = operation.volume === undefined ? null : operation.volume;
+          markUpdated(before, schedule);
+        }
+        break;
+      }
+      case 'enable':
+      case 'disable': {
+        for (const id of operation.ids || []) {
+          const schedule = byId.get(id);
+          if (!schedule) continue;
+          const before = pick(schedule);
+          schedule.enabled = operation.op === 'enable';
+          markUpdated(before, schedule);
+        }
+        break;
+      }
+      case 'delete': {
+        for (const id of operation.ids || []) {
+          const schedule = byId.get(id);
+          if (!schedule) continue;
+          const index = schedules.findIndex((item) => item.id === schedule.id);
+          if (index >= 0) schedules.splice(index, 1);
+          diff.removed.push(pick(schedule));
+        }
+        break;
+      }
+      case 'addSchedule': {
+        const raw = operation.schedule || {};
+        const item = {
+          id: `preview-${diff.added.length + 1}`,
+          name: raw.name || '新日程',
+          time: raw.time || '08:00',
+          days: Array.isArray(raw.days) && raw.days.length ? [...raw.days] : [...TIMETABLE_DEFAULTS.days],
+          bellId: raw.bellId || (state.bells || []).find((bell) => bell.kind === 'builtin')?.id || '',
+          type: raw.type || 'class',
+          enabled: true,
+          volume: raw.volume === undefined ? null : raw.volume,
+        };
+        schedules.push(item);
+        byId.set(item.id, item);
+        diff.added.push(pick(item));
+        break;
+      }
+      case 'calendar': {
+        const existing = overrides.find((item) => item.date === operation.date);
+        if (existing) {
+          diff.calendar.push({
+            action: 'update',
+            date: operation.date,
+            kind: operation.kind,
+            name: operation.name || '',
+            before: { kind: existing.kind, name: existing.name || '' },
+          });
+          existing.kind = operation.kind;
+          existing.name = operation.name || '';
+        } else {
+          overrides.push({ date: operation.date, kind: operation.kind, name: operation.name || '' });
+          diff.calendar.push({ action: 'add', date: operation.date, kind: operation.kind, name: operation.name || '' });
+        }
+        break;
+      }
+      case 'calendarRemove': {
+        const index = overrides.findIndex((item) => item.date === operation.date);
+        if (index >= 0) {
+          overrides.splice(index, 1);
+          diff.calendar.push({ action: 'remove', date: operation.date });
+        }
+        break;
+      }
+      case 'formalBell': {
+        const before = {
+          enabled: settings.formalBell.enabled !== false,
+          offsetMinutes: Number(settings.formalBell.offsetMinutes) || 2,
+        };
+        const after = { ...before };
+        if (typeof operation.enabled === 'boolean') {
+          settings.formalBell.enabled = operation.enabled;
+          after.enabled = operation.enabled;
+        }
+        if (Number.isInteger(operation.offsetMinutes)) {
+          settings.formalBell.offsetMinutes = operation.offsetMinutes;
+          after.offsetMinutes = operation.offsetMinutes;
+        }
+        diff.settings.push({ key: 'formalBell', before, after });
+        break;
+      }
+      case 'regenerateTimetable': {
+        const mode = operation.mode === 'append' ? 'append' : 'replace';
+        diff.settings.push({ key: 'timetable', before: null, after: { mode } });
+        notes.push(mode === 'replace'
+          ? '将按节次配置重新生成并替换全部日程，具体条目请以「按节次生成」的预览为准'
+          : '将按节次配置追加生成日程，具体条目请以「按节次生成」的预览为准');
+        break;
+      }
+      default:
+        notes.push('存在暂不支持预览的操作，应用后请查看日志确认结果');
+    }
+  }
+  return { diff, notes };
+}
+
+/* ==========================================================================
+   按节次生成作息表
+   ========================================================================== */
+
+function openTimetableDialog() {
+  const state = getState();
+  if (!state) return;
+  const savedConfig = state.settings?.timetable?.config;
+  const config = {
+    ...TIMETABLE_DEFAULTS,
+    ...(savedConfig && typeof savedConfig === 'object' ? savedConfig : {}),
+  };
+  if (!Array.isArray(config.days) || !config.days.length) config.days = [...TIMETABLE_DEFAULTS.days];
+
+  const mode = { value: 'append' };
+  const preview = {
+    loading: true,
+    data: null,
+    error: '',
+    existing: (state.schedules || []).length,
+  };
+  let previewToken = 0;
+
+  /* ---- 表单控件工厂 ---- */
+  function timeField(key, label, hint = '') {
+    const input = h('input', {
+      class: 'input',
+      type: 'time',
+      value: config[key] || '',
+      onChange: (event) => {
+        config[key] = event.target.value;
+        schedulePreview();
+      },
+    });
+    return formRow({ label, control: input, hint });
+  }
+
+  function numberField(key, label, { min = 0, max = 99, step = 1, hint = '', suffix = '' } = {}) {
+    const input = h('input', {
+      class: 'input',
+      type: 'number',
+      min: String(min),
+      max: String(max),
+      step: String(step),
+      value: String(config[key] ?? ''),
+      onChange: (event) => {
+        const value = Number(event.target.value);
+        config[key] = Number.isFinite(value) ? value : config[key];
+        schedulePreview();
+      },
+    });
+    return formRow({ label: suffix ? `${label}（${suffix}）` : label, control: input, hint });
+  }
+
+  function textField(key, label, hint = '') {
+    const input = h('input', {
+      class: 'input',
+      type: 'text',
+      maxlength: '40',
+      value: config[key] || '',
+      onChange: (event) => {
+        config[key] = event.target.value;
+        schedulePreview();
+      },
+    });
+    return formRow({ label, control: input, hint });
+  }
+
+  function boolField(key, label, desc = '') {
+    return switchField({
+      label,
+      desc,
+      checked: config[key] === true,
+      onChange: (event) => {
+        config[key] = event.target.checked;
+        schedulePreview();
+      },
+    });
+  }
+
+  function section(title, children) {
+    return h('section', { class: 'tt-section form-section' },
+      h('div', { class: 'form-section-title', text: title }),
+      h('div', { class: 'tt-section-grid' }, children),
+    );
+  }
+
+  /* ---- 执行星期 ---- */
+  const dayPicker = h('div', { class: 'day-picker' },
+    WEEKDAY_CN.map((label, index) => {
+      const day = index + 1;
+      const active = config.days.includes(day);
+      const btn = h('button', {
+        type: 'button',
+        class: `day-chip${active ? ' is-active' : ''}`,
+        'aria-pressed': active ? 'true' : 'false',
+        onClick: () => {
+          const set = new Set(config.days || []);
+          if (set.has(day)) set.delete(day);
+          else set.add(day);
+          config.days = [...set].sort((a, b) => a - b);
+          btn.classList.toggle('is-active', config.days.includes(day));
+          btn.setAttribute('aria-pressed', config.days.includes(day) ? 'true' : 'false');
+          schedulePreview();
+        },
+      }, label);
+      return btn;
+    }),
+  );
+
+  const groups = h('div', { class: 'tt-groups' },
+    section('起床', [
+      timeField('wakeTime', '起床时间'),
+    ]),
+    section('早读', [
+      boolField('includeReading', '启用早读', '关闭后不生成早读与早读结束铃'),
+      timeField('readingStart', '早读开始'),
+      numberField('readingMinutes', '早读时长', { min: 0, max: 90, suffix: '分钟' }),
+    ]),
+    section('上午', [
+      timeField('morningStart', '上午上课时间'),
+      numberField('morningPeriods', '上午节数', { min: 0, max: 8, suffix: '节' }),
+      numberField('periodMinutes', '每节课时长', { min: 20, max: 90, suffix: '分钟' }),
+      numberField('breakMinutes', '普通课间', { min: 0, max: 30, suffix: '分钟' }),
+      numberField('longBreakAfterPeriod', '大课间在第几节后', { min: 0, max: 16, hint: '0 表示不使用大课间' }),
+      numberField('longBreakMinutes', '大课间时长', { min: 0, max: 120, suffix: '分钟' }),
+      boolField('includePreFirst', '课前预备铃', '第一节课前提前几分钟响预备铃'),
+      numberField('preMinutes', '预备提前', { min: 0, max: 30, suffix: '分钟' }),
+      boolField('activityEnabled', '课间操'),
+      timeField('activityAt', '课间操时间'),
+      textField('activityName', '课间操名称'),
+    ]),
+    section('午休', [
+      boolField('includeLunch', '生成午餐铃', '默认不生成，避免与最后一节下课撞时间'),
+      timeField('lunchTime', '午餐时间'),
+      timeField('noonStart', '午休开始'),
+      timeField('noonEnd', '午休结束'),
+    ]),
+    section('下午', [
+      timeField('afternoonStart', '下午上课时间'),
+      numberField('afternoonPeriods', '下午节数', { min: 0, max: 8, suffix: '节' }),
+      boolField('afternoonActivityEnabled', '课外活动'),
+      timeField('afternoonActivityAt', '课外活动时间'),
+      textField('afternoonActivityName', '活动名称'),
+      timeField('dismissTime', '放学时间'),
+    ]),
+    section('晚自习', [
+      boolField('eveningEnabled', '启用晚自习'),
+      timeField('eveningStart', '晚自习开始'),
+      numberField('eveningPeriods', '晚自习节数', { min: 0, max: 8, suffix: '节' }),
+      numberField('eveningPeriodMinutes', '每节时长', { min: 20, max: 90, suffix: '分钟' }),
+      numberField('eveningBreakMinutes', '课间', { min: 0, max: 30, suffix: '分钟' }),
+    ]),
+    section('其他', [
+      timeField('lightsOut', '熄灯时间'),
+      h('div', { class: 'tt-days-field' },
+        h('span', { class: 'field-label', text: '执行星期' }),
+        dayPicker,
+        h('p', { class: 'muted small', text: '不选任何星期时按周一至周五执行' }),
+      ),
+    ]),
+  );
+
+  /* ---- 预览面板 ---- */
+  const previewBox = h('div', { class: 'tt-preview-box' });
+  const modeWarning = h('div', { class: 'tt-mode-warning ai-banner ai-banner-danger', hidden: true });
+  const applyBtn = h('button', { class: 'btn btn-primary', type: 'button' });
+
+  const modeOptions = h('div', { class: 'tt-modes' },
+    [
+      { value: 'append', label: '追加到现有日程', desc: '保留现有日程，把生成条目加在后面（推荐）' },
+      { value: 'replace', label: '替换全部日程', desc: '清空现有日程后重新生成' },
+    ].map((option) => {
+      const btn = h('button', {
+        type: 'button',
+        class: `tt-mode${mode.value === option.value ? ' is-active' : ''}`,
+        'aria-pressed': mode.value === option.value ? 'true' : 'false',
+        onClick: () => {
+          mode.value = option.value;
+          updateModeUi();
+        },
+      },
+      h('span', { class: 'tt-mode-label', text: option.label }),
+      h('span', { class: 'tt-mode-desc', text: option.desc }),
+      );
+      btn.dataset.mode = option.value;
+      return btn;
+    }),
+  );
+
+  function updateApplyState() {
+    const rows = preview.data?.rows || [];
+    applyBtn.disabled = preview.loading || Boolean(preview.error) || rows.length === 0;
+  }
+
+  function updateModeUi() {
+    modeOptions.querySelectorAll('.tt-mode').forEach((btn) => {
+      const active = btn.dataset.mode === mode.value;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    const isReplace = mode.value === 'replace';
+    modeWarning.hidden = !isReplace;
+    if (isReplace) {
+      const existing = Number(preview.existing) || 0;
+      modeWarning.innerHTML = '';
+      modeWarning.append(
+        icon('warn', 15),
+        h('span', { text: existing > 0
+          ? `替换会先清空现有 ${existing} 条日程，再写入新生成的条目（需二次确认，不可撤销）。`
+          : '当前作息表为空，替换不会删除任何内容。' }),
+      );
+    }
+    applyBtn.innerHTML = '';
+    applyBtn.append(icon(isReplace ? 'trash' : 'check', 16), document.createTextNode(isReplace ? '生成并替换' : '生成并追加'));
+    updateApplyState();
+  }
+
+  function renderPreview() {
+    previewBox.innerHTML = '';
+    if (preview.loading) {
+      previewBox.appendChild(loadingBlock('正在按节次生成预览…'));
+      updateApplyState();
+      return;
+    }
+    if (preview.error) {
+      previewBox.appendChild(aiBanner('danger', preview.error));
+      updateApplyState();
+      return;
+    }
+    if (!preview.data) {
+      previewBox.appendChild(h('p', { class: 'muted small', text: '修改参数后会自动预览。' }));
+      updateApplyState();
+      return;
+    }
+    const rows = Array.isArray(preview.data.rows) ? preview.data.rows : [];
+    const warnings = Array.isArray(preview.data.warnings) ? preview.data.warnings : [];
+    const summary = preview.data.summary || {};
+    previewBox.appendChild(h('div', { class: 'tt-preview-head' },
+      h('span', { class: 'tt-preview-title', text: '生成预览' }),
+      badge(`共 ${rows.length} 个时间点`, 'info'),
+      summary.periods ? badge(`上课 ${summary.periods} 节`, 'ok') : null,
+      summary.firstTime ? h('span', { class: 'muted small', text: `${summary.firstTime} – ${summary.lastTime || '—'}` }) : null,
+    ));
+    if (warnings.length) {
+      previewBox.appendChild(aiBanner('warn', `有 ${warnings.length} 条提示，请检查下方内容`));
+      previewBox.appendChild(h('div', { class: 'tt-warnings' },
+        warnings.map((text) => h('p', { class: 'tt-warning-line', text: `· ${text}` })),
+      ));
+    }
+    previewBox.appendChild(h('div', { class: 'tt-rows' },
+      rows.map((row) => h('div', { class: 'tt-row' },
+        h('span', { class: 'tt-row-time', text: row.time }),
+        h('span', { class: 'tt-row-name', text: row.name }),
+        h('span', { class: `type-tag type-${row.type || 'custom'}`, text: SCHEDULE_TYPE_LABEL[row.type] || row.type || '日程' }),
+      )),
+    ));
+    updateApplyState();
+  }
+
+  async function loadPreview() {
+    const current = ++previewToken;
+    preview.loading = true;
+    preview.error = '';
+    renderPreview();
+    try {
+      const result = await api.timetablePreview({ ...config });
+      if (current !== previewToken) return;
+      preview.loading = false;
+      preview.data = result || null;
+      if (result && Number.isFinite(result.existing)) preview.existing = result.existing;
+      renderPreview();
+      updateModeUi();
+    } catch (error) {
+      if (current !== previewToken) return;
+      preview.loading = false;
+      preview.data = null;
+      preview.error = error?.message || '预览失败，请稍后重试';
+      renderPreview();
+    }
+  }
+  const schedulePreview = debounce(() => loadPreview(), 450);
+
+  /* ---- 生成并写入 ---- */
+  async function apply() {
+    const rows = preview.data?.rows || [];
+    if (!rows.length) {
+      toast('预览为空，请先调整参数', { type: 'warn' });
+      return;
+    }
+    if (mode.value === 'replace') {
+      const existing = Number(preview.existing) || (getState()?.schedules?.length || 0);
+      if (existing > 0) {
+        const ok = await confirmDialog({
+          title: '确认替换全部日程',
+          message: `将清空现有 ${existing} 条日程，并生成 ${rows.length} 条新日程。`,
+          detail: '原有的自定义日程会被删除，操作不可撤销；建议先在「设置 → 数据备份」导出备份。',
+          confirmText: '清空并生成',
+          danger: true,
+        });
+        if (!ok) return;
+      }
+    }
+    setBusy(applyBtn, true);
+    try {
+      const res = await api.timetableApply({ ...config }, mode.value);
+      if (res && res.state) applySnapshot(res, 'mutation');
+      const created = Number(res?.created) || rows.length;
+      const removed = Number(res?.removed) || 0;
+      toast(`已生成 ${created} 条日程${mode.value === 'replace' && removed ? `，替换原有 ${removed} 条` : ''}`, { type: 'success' });
+      if (Array.isArray(res?.warnings) && res.warnings.length) {
+        toast(`生成时有 ${res.warnings.length} 条提示`, { type: 'warn', detail: res.warnings.slice(0, 2).join('；') });
+      }
+      modal.close();
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setBusy(applyBtn, false);
+    }
+  }
+
+  const content = h('div', { class: 'tt-dialog' },
+    h('div', { class: 'tt-layout' },
+      groups,
+      h('div', { class: 'tt-side' },
+        h('div', { class: 'tt-side-head' },
+          h('span', { class: 'tt-side-title' }, icon('clock', 16), h('span', { text: '生成结果' })),
+          (() => {
+            const btn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('refresh', 15), '刷新预览');
+            btn.addEventListener('click', () => loadPreview());
+            return btn;
+          })(),
+        ),
+        previewBox,
+      ),
+    ),
+    h('div', { class: 'tt-mode-panel' },
+      h('div', { class: 'tt-mode-panel-title', text: '写入方式' }),
+      modeOptions,
+      modeWarning,
+      h('p', { class: 'muted small', text: '生成后可在作息表里逐条微调；要改整份作息可再次生成并选择替换。' }),
+    ),
+  );
+
+  const cancelBtn = h('button', { class: 'btn btn-ghost', type: 'button' }, '取消');
+  const footer = h('div', { class: 'modal-actions' },
+    h('span', { class: 'toolbar-spacer' }),
+    cancelBtn,
+    applyBtn,
+  );
+  const modal = openModal({
+    title: '按节次生成作息表',
+    subtitle: '按学校实际作息批量生成一整天的铃声，生成前可实时预览',
+    content,
+    footer,
+    size: 'lg',
+  });
+  cancelBtn.addEventListener('click', () => modal.close());
+  applyBtn.addEventListener('click', apply);
+  updateModeUi();
+  loadPreview();
+}
+
+/* ==========================================================================
+   作息表校验
+   ========================================================================== */
+
+const AUDIT_LEVEL_META = {
+  error: { label: '错误', tone: 'danger', icon: 'error' },
+  warn: { label: '提示', tone: 'warn', icon: 'warn' },
+  info: { label: '信息', tone: 'neutral', icon: 'info' },
+};
+
+function openAuditDialog() {
+  const body = h('div', { class: 'audit-body' }, loadingBlock('正在校验作息表…'));
+  const refreshBtn = h('button', { class: 'btn btn-ghost', type: 'button' }, icon('refresh', 15), '重新校验');
+  const closeBtn = h('button', { class: 'btn btn-primary', type: 'button' }, '关闭');
+  const modal = openModal({
+    title: '校验作息表',
+    subtitle: '检查时间冲突、铃声缺失、正式铃派生等常见问题',
+    content: body,
+    footer: h('div', { class: 'modal-actions' }, refreshBtn, closeBtn),
+    size: 'lg',
+  });
+  closeBtn.addEventListener('click', () => modal.close());
+  refreshBtn.addEventListener('click', () => load());
+
+  async function load() {
+    body.innerHTML = '';
+    body.appendChild(loadingBlock('正在校验作息表…'));
+    try {
+      const result = await api.audit();
+      body.innerHTML = '';
+      body.append(...renderAuditResult(result, modal));
+    } catch (error) {
+      body.innerHTML = '';
+      body.appendChild(aiBanner('danger', error?.message || '校验失败，请稍后重试'));
+      toastError(error);
+    }
+  }
+  load();
+}
+
+function renderAuditResult(result, modal) {
+  const issues = Array.isArray(result?.issues) ? result.issues : [];
+  const counts = result?.counts || { error: 0, warn: 0, info: 0 };
+  const level = result?.level || (counts.error > 0 ? 'error' : counts.warn > 0 ? 'warn' : 'ok');
+  const levelMeta = level === 'error'
+    ? { text: '发现问题，需要处理', tone: 'danger' }
+    : level === 'warn' ? { text: '有需要关注的提示', tone: 'warn' } : { text: '未发现问题', tone: 'ok' };
+
+  const summary = h('div', { class: 'audit-summary' },
+    h('div', { class: 'audit-summary-main' },
+      h('span', { class: `audit-summary-icon is-${level}` }, icon(level === 'ok' ? 'ok' : 'warn', 20)),
+      badge(levelMeta.text, levelMeta.tone),
+    ),
+    h('div', { class: 'audit-counts' },
+      badge(`错误 ${counts.error || 0}`, 'danger'),
+      badge(`提示 ${counts.warn || 0}`, 'warn'),
+      badge(`信息 ${counts.info || 0}`, 'neutral'),
+    ),
+  );
+
+  if (!issues.length) {
+    return [summary, emptyState({
+      iconName: 'ok',
+      title: '未发现问题',
+      desc: '作息表的时间安排、铃声引用与正式铃派生检查通过。',
+      compact: true,
+    })];
+  }
+
+  const groups = ['error', 'warn', 'info'].map((levelKey) => {
+    const list = issues.filter((issue) => issue.level === levelKey);
+    if (!list.length) return null;
+    const meta = AUDIT_LEVEL_META[levelKey] || AUDIT_LEVEL_META.info;
+    return h('section', { class: `audit-group audit-${levelKey}` },
+      h('div', { class: 'audit-group-title' }, icon(meta.icon, 15), h('span', { text: `${meta.label}（${list.length}）` })),
+      h('div', { class: 'audit-list' }, list.map((issue) => auditItem(issue, modal))),
+    );
+  }).filter(Boolean);
+
+  return [summary, ...groups];
+}
+
+function auditItem(issue, modal) {
+  const meta = AUDIT_LEVEL_META[issue.level] || AUDIT_LEVEL_META.info;
+  const actions = [];
+  if (issue.scheduleId) {
+    const locateBtn = h('button', { class: 'btn btn-ghost btn-sm audit-locate', type: 'button' }, icon('search', 14), '定位');
+    locateBtn.addEventListener('click', () => {
+      modal?.close();
+      setTimeout(() => locateScheduleRow(issue.scheduleId), 220);
+    });
+    actions.push(locateBtn);
+  }
+  return h('div', { class: `audit-item audit-item-${issue.level}` },
+    h('span', { class: `audit-level audit-level-${issue.level}` }, icon(meta.icon, 14)),
+    h('div', { class: 'audit-main' },
+      h('span', { class: 'audit-msg', text: issue.message || '' }),
+      issue.time ? h('span', { class: 'audit-time mono', text: issue.time }) : null,
+    ),
+    actions.length ? h('div', { class: 'audit-actions' }, actions) : null,
+  );
+}
+
+/** 滚动到对应日程行并高亮 */
+function locateScheduleRow(scheduleId) {
+  const id = String(scheduleId || '');
+  const row = Array.from(document.querySelectorAll('.schedule-list .schedule-row'))
+    .find((el) => el.dataset.scheduleId === id);
+  if (!row) {
+    toast('未在当前列表中找到该日程', { type: 'warn' });
+    return;
+  }
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  row.classList.add('is-highlight');
+  setTimeout(() => row.classList.remove('is-highlight'), 2600);
 }

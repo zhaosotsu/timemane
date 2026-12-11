@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generatedAt": "2026-12-10T01:24:29.409Z",
+  "generatedAt": "2026-12-11T11:57:42.198Z",
   "sampleRate": 22050,
   "testBellId": "builtin-test",
   "bells": [
@@ -75,6 +75,14 @@
       "durationMs": 1150,
       "wav": "builtin-test.wav",
       "mp3": "builtin-test.mp3"
+    },
+    {
+      "id": "builtin-formal",
+      "name": "正式铃",
+      "desc": "两声同音钟声「叮—叮」，庄重明确；由「正式铃」规则在上课铃后 2 分钟自动播放",
+      "durationMs": 2750,
+      "wav": "builtin-formal.wav",
+      "mp3": "builtin-formal.mp3"
     }
   ]
 }

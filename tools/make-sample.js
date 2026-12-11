@@ -150,8 +150,8 @@ const runtime = {
     node: process.version,
     platform: process.platform,
     port: 8787,
-    lanIp: '192.168.1.106',
-    lanIps: ['192.168.1.106'],
+    lanIp: '192.168.1.100',
+    lanIps: ['192.168.1.100'],
     startedAt: new Date(now.getTime() - 3 * 3600_000).toISOString(),
     uptimeMs: 3 * 3600_000,
   },
@@ -161,7 +161,7 @@ const runtime = {
   next: nextOccurrences(normalized, now, 10),
   playing: null,
   clients: [
-    { id: 'c-demo-win', platform: 'windows', name: '广播室电脑', ip: '192.168.1.106', lastSeenAt: now.toISOString(), userAgent: 'Mozilla/5.0 (Windows NT 10.0)' },
+    { id: 'c-demo-win', platform: 'windows', name: '广播室电脑', ip: '192.168.1.100', lastSeenAt: now.toISOString(), userAgent: 'Mozilla/5.0 (Windows NT 10.0)' },
     { id: 'c-demo-android', platform: 'android', name: '值班手机', ip: '192.168.1.88', lastSeenAt: now.toISOString(), userAgent: 'Mozilla/5.0 (Linux; Android 14)' },
   ],
   speakers: {
