@@ -4931,6 +4931,11 @@ input[type="number"].input {
 
 /* ------------------------------------------------------------------ AI 卡片 */
 
+/* 页面内相邻卡片之间留出统一间距（作息表页的 AI 卡片与列表卡片曾贴在一起） */
+.view > .card + .card {
+  margin-top: 14px;
+}
+
 .ai-card .card-body {
   display: flex;
   flex-direction: column;
