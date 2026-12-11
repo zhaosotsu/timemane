@@ -110,6 +110,26 @@ function isLoopbackAddress(address) {
   return value === '::1' || value === '::ffff:127.0.0.1' || value.startsWith('127.');
 }
 
+/**
+ * 回环地址免 token 的接收端连接，还要求浏览器 Origin 也是本机页面：
+ * 否则接收端电脑上打开的任意恶意网页都能用 ws://127.0.0.1:8787 免鉴权偷看摄像头画面 / 偷听喊话。
+ * 非浏览器客户端（本机脚本、测试）通常不带 Origin，维持原来的行为。
+ */
+function isLocalBrowserOrigin(origin, req) {
+  if (!origin) return true;
+  let parsed;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  const host = String(parsed.hostname || '').toLowerCase();
+  if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1' && host !== '[::1]') return false;
+  const localPort = Number(req.socket?.localPort) || 0;
+  const originPort = Number(parsed.port) || (parsed.protocol === 'https:' ? 443 : 80);
+  return !localPort || originPort === localPort;
+}
+
 function parseRangeHeader(header, size) {
   const match = /^bytes=(\d*)-(\d*)$/.exec(String(header || '').trim());
   if (!match) return null;
@@ -373,6 +393,10 @@ export async function createServer({
     // 本机接收端（127.0.0.1）连 play/view 免 PIN：开机自启的接收端浏览器配置文件里没有登录态。
     const localReceiver = (role === 'play' || role === 'view')
       && isLoopbackAddress(req.socket?.remoteAddress);
+    if (localReceiver && !isLocalBrowserOrigin(req.headers?.origin, req)) {
+      rejectUpgrade(socket, 403, '接收端连接来源不被允许');
+      return;
+    }
     if (!localReceiver && !auth.verifyRequest(req)) {
       rejectUpgrade(socket, 401, '需要登录后使用实时喊话/直播');
       return;

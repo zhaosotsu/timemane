@@ -105,6 +105,34 @@ async function getStatus() {
   return res.json();
 }
 
+/** 发起一次原始 WebSocket 升级请求，返回 HTTP 状态码（101 = 握手成功，成功后立即断开） */
+function rawUpgrade(pathname, extraHeaders = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port: instance.port,
+      path: pathname,
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': 'dGhlIHNhbXBsZSBub25jZQ==',
+        ...extraHeaders,
+      },
+    });
+    req.on('response', (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on('upgrade', (res, socket) => {
+      socket.destroy();
+      resolve(101);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
 test('喊话：播放端能收到手机发来的音频帧与状态', async () => {
   const listener = await connectTalk('role=play&name=%E7%94%B5%E8%84%91&clientId=l1');
   await waitFor(() => listener.messages.some((m) => m.type === 'welcome'));
@@ -243,6 +271,21 @@ test('喊话：启用 PIN 后未授权连接被拒绝，带 token 可连接', as
     body: JSON.stringify({ pin: '', currentPin: '2468' }),
   });
   assert.equal(reset.status, 200);
+});
+
+test('接收端免 token 通道：非本机页面来源被拒绝，本机页面放行', async () => {
+  // 接收端电脑上打开的恶意网页不能用 ws://127.0.0.1 免鉴权偷看/偷听
+  for (const role of ['play', 'view']) {
+    const evil = await rawUpgrade(`/ws/talk?role=${role}&clientId=evil-${role}`, {
+      Origin: 'http://evil.example',
+    });
+    assert.equal(evil, 403);
+  }
+  const local = await rawUpgrade('/ws/talk?role=play&clientId=local-origin', {
+    Origin: `http://127.0.0.1:${instance.port}`,
+  });
+  assert.equal(local, 101);
+  await sleep(120);
 });
 
 test('摄像头直播：view 收到 WebM 分片，中途加入补发初始化段', async () => {

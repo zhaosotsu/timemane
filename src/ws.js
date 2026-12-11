@@ -293,9 +293,11 @@ export function computeAccept(key) {
  */
 export function rejectUpgrade(socket, status = 400, message = 'Bad Request') {
   try {
-    const body = JSON.stringify({ error: { code: status === 401 ? 'UNAUTHORIZED' : 'BAD_REQUEST', message } });
+    const code = status === 401 ? 'UNAUTHORIZED' : status === 403 ? 'FORBIDDEN' : 'BAD_REQUEST';
+    const reason = status === 401 ? 'Unauthorized' : status === 403 ? 'Forbidden' : 'Bad Request';
+    const body = JSON.stringify({ error: { code, message } });
     socket.write(
-      `HTTP/1.1 ${status} ${status === 401 ? 'Unauthorized' : 'Bad Request'}\r\n`
+      `HTTP/1.1 ${status} ${reason}\r\n`
       + 'Connection: close\r\n'
       + 'Content-Type: application/json; charset=utf-8\r\n'
       + `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n`
