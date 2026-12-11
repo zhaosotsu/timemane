@@ -345,6 +345,20 @@ test('normalizeState 修复非法数据', () => {
   assert.equal(state.runtime.playing, null);
 });
 
+test('normalizeState：单条正式铃覆盖被归一化', () => {
+  const state = normalizeState({
+    schedules: [
+      { id: 's1', name: 'A', time: '08:00', days: [1], formal: { enabled: false } },
+      { id: 's2', name: 'B', time: '09:00', formal: { offsetMinutes: 99, bellId: 'no-such-bell', volume: 250 } },
+      { id: 's3', name: 'C', time: '10:00', formal: {} },
+    ],
+  });
+  const byId = Object.fromEntries(state.schedules.map((item) => [item.id, item]));
+  assert.deepEqual(byId.s1.formal, { enabled: false });
+  assert.deepEqual(byId.s2.formal, { offsetMinutes: 15 });
+  assert.equal(byId.s3.formal, undefined);
+});
+
 test('toClientState 不泄露 pinHash 并附带 pinEnabled', () => {
   const state = createState();
   state.settings.pinHash = 'a'.repeat(64);
@@ -415,6 +429,43 @@ test('正式铃：偏移分钟可配置，默认沿用所属日程音量', () =>
   assert.equal(formal.time, '08:05');
   assert.equal(formal.minutes, 8 * 60 + 5);
   assert.equal(formal.volume, 72);
+});
+
+test('正式铃：单条日程可关闭（只让部分上课日程响正式铃）', () => {
+  const state = makeFormalState();
+  state.schedules[0].formal = { enabled: false };
+  const plan = buildDayPlan(state, THU());
+  assert.equal(plan.items.filter((i) => i.source === 'formal').length, 0);
+  assert.equal(plan.formal.count, 0);
+  assert.ok(plan.formal.skipped.some((item) => item.scheduleId === 'sched-class' && item.reason.includes('关闭')));
+});
+
+test('正式铃：单条日程可覆盖延后/铃声/音量', () => {
+  const state = makeFormalState();
+  state.schedules.push({
+    id: 'sched-class2',
+    name: '第二节上课',
+    time: '09:00',
+    days: [1, 2, 3, 4, 5],
+    bellId: 'builtin-class',
+    type: 'class',
+    enabled: true,
+    targets: ['all'],
+    volume: null,
+    remark: '',
+  });
+  state.schedules[0].formal = { offsetMinutes: 5, bellId: 'builtin-notice', volume: 30 };
+  const plan = buildDayPlan(state, THU());
+  const formal = plan.items.find((item) => item.source === 'formal');
+  assert.equal(formal.time, '08:05');
+  assert.equal(formal.bellId, 'builtin-notice');
+  assert.equal(formal.volume, 30);
+  // 其它上课日程仍用全局设置
+  const other = plan.items.filter((item) => item.source === 'formal' && item.scheduleId !== 'sched-class');
+  for (const item of other) {
+    assert.equal(item.bellId, 'builtin-formal');
+    assert.equal(item.volume, null);
+  }
 });
 
 test('正式铃：关闭开关后不再派生', () => {

@@ -1058,13 +1058,14 @@ export function createApi({
         targets: body.targets,
         volume: body.volume,
         remark: body.remark,
+        formal: body.formal,
       });
     }, { reason: 'mutation' });
     const created = (store.state.schedules || []).find((item) => item.id === id);
     sendJson(res, 201, snapshotWith({ schedule: created || null }));
   }
 
-  const SCHEDULE_EDITABLE_KEYS = ['name', 'days', 'bellId', 'type', 'enabled', 'targets', 'volume', 'remark'];
+  const SCHEDULE_EDITABLE_KEYS = ['name', 'days', 'bellId', 'type', 'enabled', 'targets', 'volume', 'remark', 'formal'];
 
   async function hUpdateSchedule(req, res, url, params) {
     const body = await readJson(req);

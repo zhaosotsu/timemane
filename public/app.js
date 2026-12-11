@@ -48,7 +48,7 @@ const NAV = [
   { id: 'settings', label: '设置', icon: 'settings', page: settingsPage },
 ];
 const PAGE_MAP = new Map(NAV.map((item) => [item.id, item]));
-const APP_VERSION = '1.11.0';
+const APP_VERSION = '1.11.1';
 
 const app = {
   clientId: '',

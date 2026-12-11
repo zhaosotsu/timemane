@@ -170,6 +170,34 @@ export function normalizeFormalBell(raw) {
   };
 }
 
+/**
+ * 归一化「单条日程的正式铃覆盖」。
+ * 返回 undefined 表示完全跟随全局正式铃设置；只有显式覆盖的字段才保留：
+ * - enabled: false 表示这条日程不派生正式铃（true 视为跟随全局，不落库）
+ * - offsetMinutes / bellId / volume：覆盖全局对应值
+ */
+export function normalizeScheduleFormal(raw) {
+  if (!isPlainObject(raw)) return undefined;
+  const out = {};
+  if (raw.enabled === false) out.enabled = false;
+  if (raw.offsetMinutes !== undefined && raw.offsetMinutes !== null) {
+    const offset = Number(raw.offsetMinutes);
+    if (Number.isFinite(offset)) {
+      out.offsetMinutes = Math.min(15, Math.max(1, Math.round(offset)));
+    }
+  }
+  if (typeof raw.bellId === 'string' && raw.bellId.trim()) {
+    out.bellId = raw.bellId.trim().slice(0, 80);
+  }
+  if (raw.volume !== undefined && raw.volume !== null) {
+    const volume = Number(raw.volume);
+    if (Number.isFinite(volume) && volume >= 0 && volume <= 100) {
+      out.volume = Math.round(volume);
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** 归一化「AI 调整课表」设置（API Key 存放在 data/ai.json，不进入状态与备份） */
 export function normalizeAiSettings(raw) {
   const src = isPlainObject(raw) ? raw : {};
@@ -433,6 +461,10 @@ export function normalizeState(raw, catalogBells = null, options = {}) {
     targets = targets.filter((t) => t === 'all' || speakerIds.has(t));
     if (targets.length === 0) targets = ['all'];
 
+    let scheduleFormal = normalizeScheduleFormal(rsch.formal);
+    if (scheduleFormal?.bellId && !bellIds.has(scheduleFormal.bellId)) delete scheduleFormal.bellId;
+    if (scheduleFormal && Object.keys(scheduleFormal).length === 0) scheduleFormal = undefined;
+
     schedules.push({
       id,
       name: asString(rsch.name, '未命名日程', 40) || '未命名日程',
@@ -444,6 +476,7 @@ export function normalizeState(raw, catalogBells = null, options = {}) {
       targets,
       volume: asNumberOrNull(rsch.volume, null, 0, 100),
       remark: asString(rsch.remark, '', 120),
+      formal: scheduleFormal,
     });
   }
 

@@ -171,7 +171,13 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
       "enabled": true,
       "targets": ["all"],            // ["all"] 或 具体 speaker id 数组
       "volume": null,                // null=默认音量，0-100 覆盖
-      "remark": ""
+      "remark": "",
+      "formal": {                    // 可选：单条日程的正式铃覆盖（缺省/空=完全跟随全局）
+        "enabled": false,            // false=这条日程不派生正式铃（true 视为跟随，不落库）
+        "offsetMinutes": 5,          // 1-15 覆盖全局延后
+        "bellId": "builtin-formal",  // 覆盖全局正式铃铃声
+        "volume": 40                 // 0-100 覆盖正式铃音量
+      }
     }
   ],
 
@@ -206,6 +212,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 
 - `schedule.time`：`HH:MM`（24 小时，两位）。
 - `schedule.days`：ISO 星期 1..7（周一=1，周日=7）。空数组 = 每天；**新建日程、AI 新增日程、按节次生成的作息默认每天（`[1..7]`）**，内置模板（小学/初中/高中）默认周一至周五。是否执行只看当天星期是否在 `days` 中，与周末/学期起止无关。
+- `schedule.formal`：可选的单条正式铃覆盖，缺省 = 完全跟随 `settings.formalBell`。子字段均可省略：`enabled:false` = 这条日程不派生正式铃（`true` 等价于跟随全局，不落库）；`offsetMinutes`(1-15) / `bellId` / `volume`(0-100) 覆盖对应全局值。只对 `type="class"` 的日程生效。
 - `schedule.targets`：`["all"]` 或 speaker id 数组；引用了不存在的音箱时播放会跳过并告警。
 - `bells`：内置 id 以 `builtin-` 开头且不可删除；上传的 id 以 `bell-` 开头。
 - 客户端状态**必须去掉** `settings.pinHash`，改为 `settings.pinEnabled: boolean` 供前端判断是否显示登录页。
@@ -239,7 +246,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 - 每个条目触发后立即写入 `attempted` 集合，避免同一分钟重复。
 - 客户端倒计时基于 `runtime.next`（服务器算好）与 `runtime.nowMs` 偏移，不在前端算日历。
 - `runtime.next` 最多返回未来 20 条，跨天最多看 62 天。
-- **正式铃派生**：`settings.formalBell.enabled` 为真时，每条 `enabled` 且 `type === "class"` 的日程会在 `time + offsetMinutes` 派生一条 `source: "formal"` 的条目（key `formal:<scheduleId>`、名称「…正式铃」、铃声 `settings.formalBell.bellId`、音量默认跟随所属日程）。派生条目和普通日程一样参与到点触发、`runtime.fired` 去重和 `runtime.next`；若派生时刻与其它已启用日程撞在同一分钟、或超出 23:59，则跳过并记入 `runtime.today.formal.skipped`（前端展示）。日程表里不需要手动添加正式铃。
+- **正式铃派生**：`settings.formalBell.enabled` 为真时，每条 `enabled` 且 `type === "class"` 的日程会在 `time + offsetMinutes` 派生一条 `source: "formal"` 的条目（key `formal:<scheduleId>`、名称「…正式铃」）。延后/铃声/音量优先取该日程的 `formal` 覆盖，否则用 `settings.formalBell`（音量再回落到所属日程音量）；`formal.enabled === false` 的日程跳过并记入 `skipped`（reason「该日程已单独关闭正式铃」）。派生条目和普通日程一样参与到点触发、`runtime.fired` 去重和 `runtime.next`；若派生时刻与其它已启用日程撞在同一分钟、或超出 23:59，则跳过并记入 `runtime.today.formal.skipped`（前端展示）。日程表里不需要手动添加正式铃。
 
 ## 7. HTTP API（全部 JSON，UTF-8）
 
@@ -312,7 +319,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | GET | `/api/backup` | 导出备份 | `{ exportedAt, version, state }`（去掉 secret/pinHash） |
 | POST | `/api/backup` | 导入：`{ state }`，normalize 后整体替换 | `{ state, runtime }` |
 
-> AI 调整操作 schema 以 `src/ai/operations.js` 的 `OPERATIONS_DOC` 为准：除平移/改时间/换铃/音量/启停/删除/新增日程（`days` 省略默认每天）/正式铃/按节次重生成外，新增 `setDays`（改执行星期，`days:[]` 或 `[1..7]` = 每天）、`muteDay`（停铃日）、`unmuteDay`（取消停铃）。旧 `calendar` / `calendarRemove` 保留兼容（`kind="holiday"` 等同停铃、`kind="workday"` 等同取消停铃；旧 `kind="custom"` 不再支持）。
+> AI 调整操作 schema 以 `src/ai/operations.js` 的 `OPERATIONS_DOC` 为准：除平移/改时间/换铃/音量/启停/删除/新增日程（`days` 省略默认每天）/正式铃/按节次重生成外，新增 `setDays`（改执行星期，`days:[]` 或 `[1..7]` = 每天）、`muteDay`（停铃日）、`unmuteDay`（取消停铃）、`setScheduleFormal`（单条日程正式铃：`enabled:false` 关闭 / `true` 恢复跟随；`offsetMinutes`/`bellId`/`volume` 覆盖，`null` = 跟随全局）。旧 `calendar` / `calendarRemove` 保留兼容（`kind="holiday"` 等同停铃、`kind="workday"` 等同取消停铃；旧 `kind="custom"` 不再支持）。
 
 ### 7.4 音频与静态资源
 

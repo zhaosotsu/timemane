@@ -229,6 +229,7 @@ test('作息表 CRUD', async () => {
       type: 'class',
       volume: 80,
       remark: '单测',
+      formal: { enabled: false },
     },
   });
   assert.equal(created.status, 201);
@@ -237,6 +238,7 @@ test('作息表 CRUD', async () => {
   assert.match(id, /^sched-/);
   assert.equal(created.data.state.schedules.length, 1);
   assert.equal(created.data.state.schedules[0].time, '12:00');
+  assert.deepEqual(created.data.state.schedules[0].formal, { enabled: false });
 
   const invalidTime = await call('POST', '/api/schedules', {
     body: { name: '坏时间', time: '25:00', bellId: 'builtin-class' },
@@ -251,7 +253,7 @@ test('作息表 CRUD', async () => {
   assert.equal(invalidBell.data.error.code, 'BELL_NOT_FOUND');
 
   const updated = await call('PATCH', `/api/schedules/${id}`, {
-    body: { name: '改名日程', time: '12:05', days: [5], volume: null },
+    body: { name: '改名日程', time: '12:05', days: [5], volume: null, formal: { offsetMinutes: 5, bellId: 'builtin-formal', volume: 30 } },
   });
   assert.equal(updated.status, 200);
   const schedule = updated.data.state.schedules.find((item) => item.id === id);
@@ -259,6 +261,12 @@ test('作息表 CRUD', async () => {
   assert.equal(schedule.time, '12:05');
   assert.deepEqual(schedule.days, [5]);
   assert.equal(schedule.volume, null);
+  assert.deepEqual(schedule.formal, { offsetMinutes: 5, bellId: 'builtin-formal', volume: 30 });
+
+  const clearedFormal = await call('PATCH', `/api/schedules/${id}`, { body: { formal: null } });
+  assert.equal(clearedFormal.status, 200);
+  const cleared = clearedFormal.data.state.schedules.find((item) => item.id === id);
+  assert.equal(cleared.formal, undefined);
 
   const deleted = await call('DELETE', `/api/schedules/${id}`);
   assert.equal(deleted.status, 200);

@@ -163,6 +163,7 @@ export function buildDayPlan(state, date = new Date()) {
         enabled: schedule.enabled !== false,
         fired: firedSet.has(key),
         remark: schedule.remark || '',
+        scheduleFormal: schedule.formal || null,
       });
     }
   }
@@ -207,7 +208,23 @@ export function buildDayPlan(state, date = new Date()) {
     const takenByFormal = new Set();
     for (const item of items) {
       if (item.source !== 'schedule' || item.type !== 'class' || !item.enabled) continue;
-      const targetMinutes = item.minutes + formalOffset;
+      const scheduleFormal = item.scheduleFormal || null;
+      if (scheduleFormal && scheduleFormal.enabled === false) {
+        formalSkipped.push({ scheduleId: item.scheduleId, name: item.name, reason: '该日程已单独关闭正式铃' });
+        continue;
+      }
+      const offsetOverride = Number(scheduleFormal?.offsetMinutes);
+      const offset = Number.isFinite(offsetOverride)
+        ? Math.max(1, Math.min(15, Math.round(offsetOverride)))
+        : formalOffset;
+      const bellIdOverride = typeof scheduleFormal?.bellId === 'string' && scheduleFormal.bellId
+        ? scheduleFormal.bellId
+        : formalBellId;
+      const volumeOverride = Number(scheduleFormal?.volume);
+      const volume = Number.isFinite(volumeOverride)
+        ? Math.max(0, Math.min(100, Math.round(volumeOverride)))
+        : (formalCfg.volume === null || formalCfg.volume === undefined ? item.volume : formalCfg.volume);
+      const targetMinutes = item.minutes + offset;
       if (targetMinutes > 24 * 60 - 1) {
         formalSkipped.push({ scheduleId: item.scheduleId, name: item.name, reason: '加上偏移后超出当天时间范围' });
         continue;
@@ -229,12 +246,12 @@ export function buildDayPlan(state, date = new Date()) {
         time: minutesToTime(targetMinutes),
         minutes: targetMinutes,
         name: formalNameOf(item.name),
-        bellId: formalBellId,
-        bellName: bellNameOf(state, formalBellId),
+        bellId: bellIdOverride,
+        bellName: bellNameOf(state, bellIdOverride),
         type: 'formal',
         typeLabel: TYPE_LABELS.formal,
         targets: item.targets,
-        volume: formalCfg.volume === null || formalCfg.volume === undefined ? item.volume : formalCfg.volume,
+        volume,
         enabled: true,
         fired: firedSet.has(`formal:${item.scheduleId}`),
         remark: item.remark,

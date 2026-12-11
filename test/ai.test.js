@@ -255,6 +255,7 @@ test('operations：OPERATIONS_DOC 覆盖关键操作与规则', () => {
   assert.match(OPERATIONS_DOC, /"op":"regenerateTimetable"/);
   assert.match(OPERATIONS_DOC, /"op":"setDays"/);
   assert.match(OPERATIONS_DOC, /"op":"muteDay"/);
+  assert.match(OPERATIONS_DOC, /"op":"setScheduleFormal"/);
   assert.match(OPERATIONS_DOC, /不要臆造 id/);
 });
 
@@ -277,6 +278,43 @@ test('operations：validate 拦截未知 op / 坏 id / 坏时间', () => {
 
   const ok = validateOperations(state, [{ op: 'shift', minutes: 5 }]);
   assert.deepEqual(ok, { ok: true, errors: [] });
+});
+
+test('operations：setScheduleFormal 单条正式铃覆盖与恢复', () => {
+  const state = createState();
+  const draft = structuredClone(state);
+  const scheduleId = draft.schedules[0].id;
+
+  const off = applyOperations(draft, [{ op: 'setScheduleFormal', ids: [scheduleId], enabled: false }]);
+  assert.equal(off.ok, true);
+  assert.deepEqual(draft.schedules[0].formal, { enabled: false });
+
+  const custom = applyOperations(draft, [{
+    op: 'setScheduleFormal',
+    ids: [scheduleId],
+    enabled: true,
+    offsetMinutes: 5,
+    bellId: 'builtin-formal',
+    volume: 30,
+  }]);
+  assert.equal(custom.ok, true);
+  assert.deepEqual(draft.schedules[0].formal, { offsetMinutes: 5, bellId: 'builtin-formal', volume: 30 });
+
+  const reset = applyOperations(draft, [{
+    op: 'setScheduleFormal',
+    ids: [scheduleId],
+    enabled: true,
+    offsetMinutes: null,
+    bellId: null,
+    volume: null,
+  }]);
+  assert.equal(reset.ok, true);
+  assert.equal(draft.schedules[0].formal, undefined);
+
+  assert.equal(validateOperations(state, [{ op: 'setScheduleFormal', ids: ['sched-nope'], enabled: false }]).ok, false);
+  assert.equal(validateOperations(state, [{ op: 'setScheduleFormal', ids: [scheduleId], offsetMinutes: 99 }]).ok, false);
+  assert.equal(validateOperations(state, [{ op: 'setScheduleFormal', ids: [scheduleId], bellId: 'bell-nope' }]).ok, false);
+  assert.equal(validateOperations(state, [{ op: 'setScheduleFormal', ids: [scheduleId], enabled: false }]).ok, true);
 });
 
 test('operations：preview 不修改 state，且给出 diff/summary', () => {

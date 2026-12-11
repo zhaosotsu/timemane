@@ -990,6 +990,7 @@ function formalBellCard(settings, ctx) {
         followSwitch,
       ),
       h('p', { class: 'muted small', text: '调度器会自动派生正式铃：作息表里看不到、也不需要手动添加；关闭后只响上课铃。' }),
+      h('p', { class: 'muted small', text: '这里是最外层的默认值。想只让部分「上课」日程响正式铃（或单独设铃声/延后/音量），到「作息表」编辑该日程 →「正式铃」里单独设置。' }),
       h('p', { class: 'muted small', text: infoParts.join(' · ') }),
       h('div', { class: 'card-actions right' }, saveBtn),
     ],

@@ -108,6 +108,7 @@ const AI_FIELD_LABELS = {
   type: '类型',
   enabled: '启用状态',
   volume: '音量',
+  formal: '正式铃',
 };
 
 /** AI 调整课表的页面内状态（模块级，跨快照刷新保留预览结果） */
@@ -183,6 +184,18 @@ function effectiveVolume(state, schedule) {
 function volumeText(state, schedule) {
   const own = ownVolume(schedule);
   return own === null ? `默认 ${globalVolume(state)}%` : `${own}%`;
+}
+
+/** 列表行里的正式铃标记（跟随全局时不显示） */
+function formalMetaText(schedule) {
+  const formal = schedule && schedule.formal;
+  if (!formal || typeof formal !== 'object') return '';
+  if (formal.enabled === false) return '正式铃：关闭';
+  const parts = [];
+  if (formal.offsetMinutes !== undefined) parts.push(`+${formal.offsetMinutes} 分`);
+  if (formal.bellId) parts.push('单独铃声');
+  if (formal.volume !== undefined && formal.volume !== null) parts.push(`音量 ${formal.volume}%`);
+  return parts.length ? `正式铃：${parts.join(' · ')}` : '';
 }
 
 /** HH:MM 加减分钟，结果限制在 00:00–23:59 */
@@ -737,6 +750,7 @@ function row(schedule, state, ctx) {
         bellBtn,
         h('span', { class: 'meta-item' }, icon('speaker', 13), targetLabels(state, schedule.targets).join('、')),
         volumeBtn,
+        formalMetaText(schedule) ? h('span', { class: 'meta-item formal-meta' }, icon('bell', 13), formalMetaText(schedule)) : null,
       ),
     ),
     h('div', { class: 'sched-actions' }, enableSwitch, auditionBtn, playBtn, editBtn, deleteBtn),
@@ -919,6 +933,58 @@ function openEditor(schedule, ctx) {
     checked: model.enabled !== false,
   });
 
+  // 正式铃：默认跟随全局；可单独关闭或覆盖延后/铃声/音量
+  const formalCfg = state.settings?.formalBell || {};
+  const globalFormalOffset = Number.isFinite(Number(formalCfg.offsetMinutes))
+    ? Math.max(1, Math.min(15, Math.round(Number(formalCfg.offsetMinutes))))
+    : 2;
+  const globalFormalBellId = formalCfg.bellId || 'builtin-formal';
+  const globalFormalBellName = (state.bells || []).find((bell) => bell.id === globalFormalBellId)?.name || '正式铃';
+  const formalModel = model.formal && typeof model.formal === 'object' ? model.formal : {};
+  const formalOffsetInput = h('input', {
+    class: 'input',
+    type: 'number',
+    min: '1',
+    max: '15',
+    step: '1',
+    placeholder: `跟随全局（${globalFormalOffset} 分钟）`,
+    value: formalModel.offsetMinutes === undefined || formalModel.offsetMinutes === null ? '' : String(formalModel.offsetMinutes),
+  });
+  const formalBellSelect = selectControl(
+    [
+      { value: '', label: `跟随全局（${globalFormalBellName}）` },
+      ...(state.bells || []).map((bell) => ({ value: bell.id, label: bell.name })),
+    ],
+    formalModel.bellId || '',
+    {},
+  );
+  const formalVolumeInput = h('input', {
+    class: 'input',
+    type: 'number',
+    min: '0',
+    max: '100',
+    placeholder: '跟随全局/所属日程',
+    value: formalModel.volume === undefined || formalModel.volume === null ? '' : String(formalModel.volume),
+  });
+  const formalFields = h('div', {
+    class: 'form-grid',
+    hidden: formalModel.enabled === false ? true : null,
+  },
+    h('div', { class: 'form-grid-2' },
+      formRow({ label: '正式铃延后', control: formalOffsetInput, hint: '留空 = 跟随全局' }),
+      formRow({ label: '正式铃铃声', control: formalBellSelect, hint: '留空 = 跟随全局' }),
+    ),
+    formRow({ label: '正式铃音量', control: formalVolumeInput, hint: '留空 = 跟随全局 / 所属日程音量' }),
+  );
+  const formalSwitch = switchField({
+    label: '这条日程响正式铃',
+    desc: '取消后只响本日程的铃（仅「上课」类型会派生正式铃）',
+    checked: formalModel.enabled !== false,
+    onChange: (event) => {
+      formalFields.hidden = !event.target.checked;
+    },
+  });
+
   const form = h('form', { class: 'form-grid', id: 'schedule-form', autocomplete: 'off' },
     formRow({ label: '日程名称', control: nameInput, required: true }),
     h('div', { class: 'form-grid-2' },
@@ -943,6 +1009,11 @@ function openEditor(schedule, ctx) {
     }),
       formRow({ label: '备注', control: remarkInput }),
     ),
+    h('div', { class: 'form-section formal-section' },
+      h('div', { class: 'form-section-title', text: '正式铃' }),
+      formalSwitch,
+      formalFields,
+    ),
     enabledSwitch,
   );
 
@@ -959,6 +1030,18 @@ function openEditor(schedule, ctx) {
     onClose: () => document.removeEventListener('tm-audio', syncAuditionBtn),
   });
   cancelBtn.addEventListener('click', () => modal.close());
+
+  function collectFormal() {
+    const on = formalSwitch.querySelector('input').checked;
+    if (!on) return { enabled: false };
+    const formal = {};
+    const offsetRaw = formalOffsetInput.value.trim();
+    if (offsetRaw) formal.offsetMinutes = Math.max(1, Math.min(15, Math.round(Number(offsetRaw))));
+    if (formalBellSelect.value) formal.bellId = formalBellSelect.value;
+    const volumeRaw = formalVolumeInput.value.trim();
+    if (volumeRaw) formal.volume = Math.max(0, Math.min(100, Math.round(Number(volumeRaw))));
+    return Object.keys(formal).length ? formal : null;
+  }
 
   function collect() {
     const days = [...dayPicker.querySelectorAll('.day-chip.is-active')]
@@ -978,6 +1061,7 @@ function openEditor(schedule, ctx) {
       targets,
       volume: volumeFollow ? null : Math.max(0, Math.min(100, Math.round(Number(volumeInput.value)))),
       remark: remarkInput.value.trim(),
+      formal: collectFormal(),
     };
   }
 
@@ -1613,6 +1697,15 @@ function scheduleMetaText(state, schedule) {
 
 function formatAiValue(state, field, value) {
   if (field === 'days') return daysChipText(value);
+  if (field === 'formal') {
+    if (!value || typeof value !== 'object') return '跟随全局';
+    if (value.enabled === false) return '不响正式铃';
+    const parts = [];
+    if (value.offsetMinutes !== undefined) parts.push(`+${value.offsetMinutes} 分`);
+    if (value.bellId) parts.push(bellLabel(state, value.bellId));
+    if (value.volume !== undefined && value.volume !== null) parts.push(`音量 ${value.volume}%`);
+    return parts.length ? parts.join(' · ') : '跟随全局';
+  }
   if (field === 'bellId') return bellLabel(state, value);
   if (field === 'type') return SCHEDULE_TYPE_LABEL[value] || value || '—';
   if (field === 'enabled') return value === false ? '停用' : '启用';
@@ -1649,9 +1742,10 @@ function buildAiPreview(state, operations) {
     type: schedule.type,
     enabled: schedule.enabled !== false,
     volume: schedule.volume === null || schedule.volume === undefined ? null : schedule.volume,
+    formal: schedule.formal && typeof schedule.formal === 'object' ? { ...schedule.formal } : null,
   });
   const markUpdated = (before, after) => {
-    const fields = ['name', 'time', 'days', 'bellId', 'type', 'enabled', 'volume']
+    const fields = ['name', 'time', 'days', 'bellId', 'type', 'enabled', 'volume', 'formal']
       .filter((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
     if (!fields.length) return;
     diff.updated.push({ id: after.id, name: after.name, before: pick(before), after: pick(after), fields });
@@ -1797,6 +1891,26 @@ function buildAiPreview(state, operations) {
         if (index >= 0) {
           overrides.splice(index, 1);
           diff.calendar.push({ action: 'remove', date: operation.date });
+        }
+        break;
+      }
+      case 'setScheduleFormal': {
+        for (const id of operation.ids || []) {
+          const schedule = byId.get(id);
+          if (!schedule) continue;
+          const before = pick(schedule);
+          const next = schedule.formal && typeof schedule.formal === 'object' ? { ...schedule.formal } : {};
+          if (operation.enabled === false) next.enabled = false;
+          else if (operation.enabled === true) delete next.enabled;
+          for (const key of ['offsetMinutes', 'bellId', 'volume']) {
+            if (!Object.prototype.hasOwnProperty.call(operation, key)) continue;
+            const value = operation[key];
+            if (value === null) delete next[key];
+            else if (key === 'volume') next.volume = value;
+            else next[key] = value;
+          }
+          schedule.formal = Object.keys(next).length ? next : null;
+          markUpdated(before, schedule);
         }
         break;
       }

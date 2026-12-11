@@ -164,8 +164,13 @@ export function buildStateSummary(state, now = new Date()) {
   const settings = isPlainObject(state?.settings) ? state.settings : {};
   const formalBell = isPlainObject(settings.formalBell) ? settings.formalBell : null;
   if (formalBell) {
+    const formalBellName = (Array.isArray(state?.bells) ? state.bells : []).find(
+      (bell) => bell && bell.id === formalBell.bellId,
+    )?.name;
     lines.push(
-      `正式铃：${formalBell.enabled ? '打开' : '关闭'}，延后 ${formalBell.offsetMinutes ?? 2} 分钟`,
+      `正式铃：${formalBell.enabled ? '打开' : '关闭'}，延后 ${formalBell.offsetMinutes ?? 2} 分钟` +
+        `${formalBellName ? `，铃声「${formalBellName}」` : ''}` +
+        `${formalBell.volume === null || formalBell.volume === undefined ? '，音量跟随日程/全局' : `，音量 ${formalBell.volume}%`}`,
     );
   } else {
     lines.push('正式铃：未配置');
@@ -191,12 +196,22 @@ export function buildStateSummary(state, now = new Date()) {
   }
 
   const schedules = (Array.isArray(state?.schedules) ? state.schedules : []).filter(Boolean);
-  lines.push(`日程（id | 时间 | 名称 | 类型 | 铃声 | 星期 | 状态）共 ${schedules.length} 条：`);
+  const formalOf = (schedule) => {
+    const formal = schedule?.formal;
+    if (!formal || typeof formal !== 'object') return '跟随全局';
+    if (formal.enabled === false) return '不响正式铃';
+    const parts = [];
+    if (formal.offsetMinutes !== undefined) parts.push(`延后${formal.offsetMinutes}分`);
+    if (formal.bellId) parts.push(`铃声${bellName(formal.bellId)}`);
+    if (formal.volume !== undefined && formal.volume !== null) parts.push(`音量${formal.volume}%`);
+    return parts.length ? parts.join('、') : '跟随全局';
+  };
+  lines.push(`日程（id | 时间 | 名称 | 类型 | 铃声 | 星期 | 状态 | 正式铃）共 ${schedules.length} 条：`);
   for (const schedule of schedules.slice(0, 120)) {
     lines.push(
       `${schedule.id} | ${schedule.time} | ${schedule.name} | ${schedule.type} | ${bellName(
         schedule.bellId,
-      )} | ${describeDays(schedule.days)} | ${schedule.enabled === false ? '停用' : '启用'}`,
+      )} | ${describeDays(schedule.days)} | ${schedule.enabled === false ? '停用' : '启用'} | ${formalOf(schedule)}`,
     );
   }
   if (schedules.length > 120) lines.push(`…（其余 ${schedules.length - 120} 条已省略）`);

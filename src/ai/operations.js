@@ -74,6 +74,10 @@ export const OPERATIONS_DOC = `operations 是一个数组，按顺序执行；�
 10) 正式铃 {"op":"formalBell","enabled":true,"offsetMinutes":2}   // offsetMinutes 取值 1-15
 11) 按节次重生成整份作息 {"op":"regenerateTimetable","config":{...},"mode":"replace"}
     config 为作息生成参数（如 periodMinutes/breakMinutes）；mode: replace=替换全部日程，append=追加。
+12) 单条日程的正式铃 {"op":"setScheduleFormal","ids":["sched-xxx"],"enabled":false,"offsetMinutes":5,"bellId":"builtin-formal","volume":40}
+    enabled:false=这条日程不响正式铃；enabled:true=恢复响（跟随全局）。
+    offsetMinutes(1-15) / bellId / volume(0-100) 省略或设 null 表示跟随全局正式铃设置；全部省略且 enabled:true 等于恢复跟随全局。
+    只有类型为「上课」的日程会派生正式铃。
 
 中文规则：
 - 本系统默认「每天响铃」：包括周末在内的任何日期都会按日程执行，不再自动区分工作日/假日。
@@ -81,6 +85,7 @@ export const OPERATIONS_DOC = `operations 是一个数组，按顺序执行；�
 - 用户说「改成每天响铃 / 每天都响」→ 对相关日程用 setDays，days 设为 [] 或 [1,2,3,4,5,6,7]。
 - 用户说「明天/后天/下周一不响铃、放假、停铃」→ 先把相对说法换算成 YYYY-MM-DD，再用 muteDay。
 - 用户说「恢复响铃 / 明天正常响铃」→ unmuteDay。
+- 用户说「只有上午几节响正式铃 / 第X节不要正式铃 / 正式铃换成XX铃声 / 正式铃延后X分钟」→ setScheduleFormal（先按摘要里的日程 id 找到对应上课日程）。
 - 日期一律使用服务器本地时间，格式 YYYY-MM-DD。
 - 只能使用摘要中真实出现的 日程 id / 铃声 id，绝对不要臆造 id。
 - 不确定用户意图时返回空 operations，并在 summary 中说明需要用户补充什么。
@@ -191,12 +196,13 @@ function pickSchedule(schedule) {
     type: schedule.type,
     enabled: schedule.enabled !== false,
     volume: schedule.volume === null || schedule.volume === undefined ? null : schedule.volume,
+    formal: isPlainObject(schedule.formal) ? deepClone(schedule.formal) : null,
   };
 }
 
 /** 计算 before/after 之间变化的字段名 */
 function changedFields(before, after) {
-  const fields = ['name', 'time', 'days', 'bellId', 'type', 'enabled', 'volume'];
+  const fields = ['name', 'time', 'days', 'bellId', 'type', 'enabled', 'volume', 'formal'];
   return fields.filter((field) => JSON.stringify(before[field]) !== JSON.stringify(after[field]));
 }
 
@@ -407,6 +413,37 @@ export function validateOperations(state, operations) {
         }
         for (const day of operation.days) {
           if (!Number.isInteger(day) || day < 1 || day > 7) fail(`days 含非法星期：${String(day)}`);
+        }
+        break;
+      }
+      case 'setScheduleFormal': {
+        const ids = operation.ids;
+        if (!Array.isArray(ids) || ids.length === 0) {
+          fail('ids 必须是非空数组');
+          break;
+        }
+        for (const id of ids) {
+          if (typeof id !== 'string' || !scheduleExists(id)) fail(`日程 ${String(id)} 不存在`);
+        }
+        if (operation.enabled !== undefined && typeof operation.enabled !== 'boolean') {
+          fail('enabled 必须是布尔值');
+        }
+        if (operation.offsetMinutes !== undefined && operation.offsetMinutes !== null) {
+          const offset = operation.offsetMinutes;
+          if (!Number.isInteger(offset) || offset < 1 || offset > 15) {
+            fail(`offsetMinutes 必须是 1-15 的整数：${String(offset)}`);
+          }
+        }
+        if (operation.bellId !== undefined && operation.bellId !== null) {
+          if (typeof operation.bellId !== 'string' || !bellExists(operation.bellId)) {
+            fail(`铃声 ${String(operation.bellId)} 不存在`);
+          }
+        }
+        if (operation.volume !== undefined && operation.volume !== null) {
+          const volume = operation.volume;
+          if (!Number.isFinite(volume) || volume < 0 || volume > 100) {
+            fail(`volume 必须是 0-100 的数字或 null：${String(volume)}`);
+          }
         }
         break;
       }
@@ -690,6 +727,30 @@ function runOperations(state, operations, context) {
           markUpdated(before, schedule);
         }
         summaryParts.push(`${count} 条日程改为「${describeDays(normalized)}」响铃`);
+        break;
+      }
+      case 'setScheduleFormal': {
+        const ids = new Set(operation.ids);
+        let count = 0;
+        for (const schedule of state.schedules) {
+          if (!schedule || !ids.has(schedule.id)) continue;
+          const before = pickSchedule(schedule);
+          const next = isPlainObject(schedule.formal) ? { ...schedule.formal } : {};
+          if (operation.enabled === false) next.enabled = false;
+          else if (operation.enabled === true) delete next.enabled;
+          for (const key of ['offsetMinutes', 'bellId', 'volume']) {
+            if (!Object.prototype.hasOwnProperty.call(operation, key)) continue;
+            const value = operation[key];
+            if (value === null) delete next[key];
+            else if (key === 'volume') next.volume = Math.round(Number(value));
+            else next[key] = value;
+          }
+          schedule.formal = Object.keys(next).length ? next : undefined;
+          markUpdated(before, schedule);
+          count += 1;
+          appliedCount += 1;
+        }
+        summaryParts.push(`${count} 条日程的正式铃设置已更新`);
         break;
       }
       case 'muteDay': {
