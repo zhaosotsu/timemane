@@ -7,7 +7,7 @@
 
 /** 无法识别时的统一提示 */
 export const LOCAL_PARSER_HINT =
-  '暂时听不懂这条指令…可试试：把所有铃声顺延5分钟 / 明天放假 / 课间改成10分钟 / 打开正式铃';
+  '暂时听不懂这条指令…可试试：改成每天响铃 / 只在工作日响铃 / 明天停铃 / 明天恢复响铃 / 所有铃声顺延5分钟';
 
 const CN_DIGITS = {
   零: 0,
@@ -298,17 +298,35 @@ export function parseLocal(instruction, state, options = {}) {
     ]);
   }
 
-  /* ---------- 3. 放假 / 调休 ---------- */
+  /* ---------- 2. 哪些天响铃（每天 / 工作日 / 周末） ---------- */
+  if (/响铃|打铃|响铃的|会响/.test(text)) {
+    const everyDay = /(每天|每日|天天|每一天)/.test(text);
+    const weekdaysOnly = /(工作日|周一到周五|周一至周五|周一到五)/.test(text);
+    const weekendOnly = /(只\s*(?:在)?周末|周末响铃|周末才响)/.test(text);
+    if (everyDay || weekdaysOnly || weekendOnly) {
+      const days = weekendOnly ? [6, 7] : weekdaysOnly ? [1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 7];
+      if (schedules.length === 0) return fail('当前还没有日程，请先添加作息表');
+      const label = weekendOnly ? '周末' : weekdaysOnly ? '周一至周五' : '每天（含周末）';
+      return succeed(`${schedules.length} 条日程改为「${label}」响铃`, [
+        { op: 'setDays', ids: schedules.map((schedule) => schedule.id), days },
+      ]);
+    }
+  }
+
+  /* ---------- 3. 停铃 / 恢复响铃 ---------- */
   const dateWord = resolveDateWord(text, now);
   if (dateWord) {
-    const isHoliday = /(放假|休息|不用上课|不上课|停课)/.test(text);
-    const isWorkday = /(调休|补课|补班|上班|正常上课|上课)/.test(text);
-    if (isHoliday || isWorkday) {
-      const kind = isHoliday ? 'holiday' : 'workday';
-      const name = isHoliday ? '放假' : '调休上班';
-      return succeed(`${dateWord.date} ${name}`, [
-        { op: 'calendar', date: dateWord.date, kind, name },
+    const isMute =
+      /(不响铃|不要响|别响|停铃|静音|不打了|不用响|不用打铃|放假|休息|不用上课|不上课|停课|停一天)/.test(text);
+    const isRestore = /(调休|补课|补班|恢复响铃|恢复打铃|正常响铃|照常响铃|要响铃|恢复上课|正常上课|照常上课)/.test(text);
+    if (isMute) {
+      const name = /放假/.test(text) ? '放假' : '停铃';
+      return succeed(`${dateWord.date} 停铃（${name}）`, [
+        { op: 'muteDay', date: dateWord.date, name },
       ]);
+    }
+    if (isRestore) {
+      return succeed(`${dateWord.date} 恢复响铃`, [{ op: 'unmuteDay', date: dateWord.date }]);
     }
   }
 

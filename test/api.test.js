@@ -154,14 +154,14 @@ test('calendar 设置今日假日（同时避免调度器在测试中误触发�
     body: {
       termStart: '2026-09-01',
       termEnd: '2027-01-20',
-      overrides: [{ date: todayKey(), kind: 'holiday', name: '测试假日', skip: [], extra: [] }],
+      overrides: [{ date: todayKey(), kind: 'holiday', name: '测试停铃', skip: [], extra: [] }],
     },
   });
   assert.equal(response.status, 200);
   assert.equal(response.data.state.calendar.overrides.length, 1);
   assert.equal(response.data.state.calendar.termStart, '2026-09-01');
   assert.equal(response.data.runtime.today.dayType, 'holiday');
-  assert.ok(response.data.runtime.today.notes.some((note) => note.includes('测试假日')));
+  assert.ok(response.data.runtime.today.notes.some((note) => note.includes('测试停铃')));
 });
 
 test('PATCH settings 部分更新且拒绝 pinHash', async () => {
@@ -561,7 +561,7 @@ test('日历整体替换与校验', async () => {
       termStart: '2027-02-01',
       termEnd: '2027-07-01',
       overrides: [
-        { date: todayKey(), kind: 'holiday', name: '测试假日', skip: [], extra: [] },
+        { date: todayKey(), kind: 'holiday', name: '测试停铃', skip: [], extra: [] },
         {
           date: '2027-01-15',
           kind: 'custom',
@@ -602,15 +602,9 @@ test('日志查询 / 清空', async () => {
 });
 
 test('调度 tick：到点触发 / 不重复 / 静音跳过', async () => {
-  // 清空日程并保证今天按工作日执行（避免周末运行时没有常规铃声）
+  // 清空日程与停铃日（默认每天响铃，这里不需要再设工作日/调休）
   await call('POST', '/api/schedules/bulk', { body: { action: 'delete' } });
-  await call('PUT', '/api/calendar', {
-    body: {
-      termStart: '',
-      termEnd: '',
-      overrides: [{ date: todayKey(), kind: 'workday', name: '调度测试工作日', skip: [], extra: [] }],
-    },
-  });
+  await call('PUT', '/api/calendar', { body: { termStart: '', termEnd: '', overrides: [] } });
   await call('PATCH', '/api/settings', { body: { dryRun: true, muteAll: false } });
 
   const schedule = await call('POST', '/api/schedules', {

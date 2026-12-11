@@ -2864,7 +2864,7 @@ input[type="number"].input {
 }
 .cal-cell {
   position: relative;
-  min-height: 84px;
+  min-height: 64px;
   padding: 7px 8px;
   border-radius: 11px;
   border: 1px solid var(--line);
@@ -2983,6 +2983,41 @@ input[type="number"].input {
 .rule-row .icon {
   color: var(--cyan);
   margin-top: 2px;
+}
+.rule-row .btn {
+  margin-left: auto;
+  flex: none;
+}
+.stop-day-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stop-day-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-1);
+  font-size: 13px;
+}
+.stop-day-date {
+  font-family: var(--mono);
+  font-weight: 600;
+  color: var(--text);
+}
+.stop-day-week {
+  color: var(--faint);
+  font-size: 12px;
+}
+.stop-day-name {
+  color: var(--muted);
+}
+.stop-day-row .toolbar-spacer {
+  flex: 1 1 auto;
 }
 
 /* ============================== 日志 ============================== */

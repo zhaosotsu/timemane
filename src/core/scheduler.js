@@ -74,8 +74,11 @@ export function getOverride(state, dk) {
 }
 
 /**
- * 判断某天的作息类型
- * @returns {{ date:string, weekday:number, weekdayLabel:string, dayType:'school'|'weekend'|'holiday', override:object|null, notes:string[] }}
+ * 判断某天的作息类型。
+ *
+ * v1.11 起「每天响铃」：默认所有日期都按日程执行，不再因为周末/学期起止自动静音；
+ * 唯一的例外是「停铃日」（calendar.overrides 里 kind=holiday 的日期）——这一天不响铃。
+ * @returns {{ date:string, weekday:number, weekdayLabel:string, dayType:'school'|'holiday', override:object|null, notes:string[] }}
  */
 export function effectiveDay(state, date = new Date()) {
   const dk = dateKey(date);
@@ -83,24 +86,12 @@ export function effectiveDay(state, date = new Date()) {
   const override = getOverride(state, dk);
   const notes = [];
 
-  let dayType;
-  if (override && override.kind === 'holiday') {
-    dayType = 'holiday';
-    notes.push('今日放假，不执行常规铃声');
-  } else if (override && override.kind === 'workday') {
-    dayType = 'school';
-    notes.push('今日按工作日作息');
-  } else {
-    dayType = weekday >= 6 ? 'weekend' : 'school';
-    if (dayType === 'weekend' && !override) notes.push('周末休息，不执行常规铃声');
-    if (override && override.kind === 'custom') notes.push('今日有临时调整');
-  }
-  if (override?.name) notes.push(`调整说明：${override.name}`);
-
-  const cal = state?.calendar || {};
-  if (cal.termStart && cal.termEnd) {
-    if (dk < cal.termStart) notes.push(`学期尚未开始（${cal.termStart} 起）`);
-    else if (dk > cal.termEnd) notes.push(`学期已结束（至 ${cal.termEnd}）`);
+  const muted = Boolean(override && override.kind === 'holiday');
+  const dayType = muted ? 'holiday' : 'school';
+  if (muted) {
+    notes.push(override?.name ? `停铃日：${override.name}` : '停铃日，不执行铃声');
+  } else if (override && ((override.skip && override.skip.length) || (override.extra && override.extra.length))) {
+    notes.push('今日有临时调整');
   }
 
   return { date: dk, weekday, weekdayLabel: WEEKDAY_LABELS[weekday], dayType, override, notes };
@@ -122,13 +113,9 @@ function formalNameOf(name) {
 
 /**
  * 某天要匹配的星期集合。
- * 周末调休上班（workday）时按「工作日课表」执行，即匹配任意 1-5 的日程，
- * 这样平时只勾选周一~周五的作息表在调休周六也能正常打铃。
+ * v1.11 起每天都会按日程的 days 执行，不再有「调休上班按工作日课表」的特殊匹配。
  */
 function matchWeekdaysFor(eff) {
-  if (eff.dayType === 'school' && eff.override?.kind === 'workday' && eff.weekday >= 6) {
-    return [1, 2, 3, 4, 5];
-  }
   return [eff.weekday];
 }
 
@@ -151,7 +138,7 @@ export function buildDayPlan(state, date = new Date()) {
   const items = [];
   const skipSet = new Set(Array.isArray(eff.override?.skip) ? eff.override.skip : []);
 
-  const runRegular = eff.dayType !== 'holiday' && eff.dayType !== 'weekend';
+  const runRegular = eff.dayType !== 'holiday';
   const matchDays = matchWeekdaysFor(eff);
   if (runRegular) {
     for (const schedule of state?.schedules || []) {

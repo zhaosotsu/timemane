@@ -120,7 +120,9 @@
 | POST | `/api/ai/apply` | `{ operations }` 应用变更（先预览再应用，可撤销） | 需 |
 | POST | `/api/ai/undo` | 撤销最近一次 AI 变更 | 需 |
 
-> 说明：`settings.ai.enabled / baseUrl / model` 存在状态里（会进入备份），**API Key 只存 `data/ai.json`**（不进入状态与导出的备份）；未启用、无 Key 或大模型调用失败时，`/api/ai/parse` 自动回退本地规则并返回 `source:"local"`；`/api/ai/apply` 为整体校验，任一操作非法则整体不应用（返回 `errors`）；`/api/ai/undo` 只保留最近一次快照，服务重启后失效。
+> 说明：`settings.ai.enabled / baseUrl / model` 存在状态里（会进入备份），**API Key 只存 `data/ai.json`**（不进入状态与导出的备份）；未启用、无 Key 或大模型调用失败时，`/api/ai/parse` 自动回退本地规则并返回 `source:"local"`（模型输出未通过校验时会把错误回灌重试一次，仍失败才回退）；`/api/ai/apply` 为整体校验，任一操作非法则整体不应用（返回 `errors`）；`/api/ai/undo` 只保留最近一次快照，服务重启后失效。
+>
+> 操作 schema 以 `src/ai/operations.js` 的 `OPERATIONS_DOC` 为准：`shift` / `setTime` / `setBell` / `setVolume` / `enable` / `disable` / `delete` / `addSchedule`（`days` 省略默认每天）/ `setDays`（改执行星期，`[]` 或 `[1..7]` = 每天）/ `muteDay`（停铃日）/ `unmuteDay`（取消停铃）/ `formalBell` / `regenerateTimetable`（生成日程默认每天）。旧操作 `calendar`（`kind=holiday` 等同 `muteDay`、`kind=workday` 等同取消停铃）与 `calendarRemove`（等同 `unmuteDay`）保留兼容，旧 `kind=custom` 不再支持。
 
 ### 远程访问（Cloudflare Tunnel，可选）
 
@@ -164,11 +166,15 @@
 
 | 方法 | 路径 | 用途 | 鉴权 |
 | --- | --- | --- | --- |
-| PUT | `/api/calendar` | 整体替换 `{ termStart?, termEnd?, overrides? }`（会校验） | 需 |
+| PUT | `/api/calendar` | 整体替换 `{ termStart?, termEnd?, overrides? }`（会校验；`overrides` 用于停铃日，见下方说明） | 需 |
 | GET | `/api/logs?limit=200` | 日志（倒序，最多 500 条） | 需 |
 | DELETE | `/api/logs` | 清空日志 | 需 |
 | GET | `/api/backup` | 导出备份 `{ exportedAt, version, state }`（不含 secret / pinHash） | 需 |
 | POST | `/api/backup` | 导入 `{ state }`，normalize 后**整体替换** | 需 |
+
+> 日历语义：系统默认**每天都响铃**（含周末），`overrides` 只用于「停铃日」。`kind:"holiday"` = 当天完全不响铃；`kind:"workday"` 仅为旧数据/旧调用兼容（每天响铃后等价于「取消停铃」）；`kind:"custom"` 旧数据仍会按 `skip`/`extra` 执行，但界面与 AI 不再生成。`termStart` / `termEnd` 字段保留用于存档，**不影响打铃**（界面已不再展示）。
+>
+> 状态里的 `runtime.today.dayType` 只有 `school`（正常响铃）/ `holiday`（停铃日）；`runtime.today.items` 为当天要执行的条目，`runtime.next` 会跨天给出后续铃声的 `date` / `dayType`。
 
 ---
 

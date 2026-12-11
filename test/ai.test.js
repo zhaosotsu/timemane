@@ -146,27 +146,32 @@ test('local-parser：把名称改成时间', () => {
   assert.deepEqual(result.operations[0], { op: 'setTime', id: 'sched-3', time: '09:05' });
 });
 
-test('local-parser：明天放假（固定 now）', () => {
+test('local-parser：明天停铃（固定 now）', () => {
   const state = createState();
   const now = new Date(2026, 11, 11, 10, 30, 0); // 2026-12-11 本地时间
   const result = parseLocal('明天放假', state, { now });
   assert.equal(result.ok, true);
   assert.deepEqual(result.operations[0], {
-    op: 'calendar',
+    op: 'muteDay',
     date: '2026-12-12',
-    kind: 'holiday',
     name: '放假',
   });
+  const notRing = parseLocal('明天不要响铃', state, { now });
+  assert.equal(notRing.operations[0].op, 'muteDay');
+  assert.equal(notRing.operations[0].date, '2026-12-12');
+  const restore = parseLocal('明天恢复响铃', state, { now });
+  assert.deepEqual(restore.operations[0], { op: 'unmuteDay', date: '2026-12-12' });
 });
 
-test('local-parser：周一调休（固定 now）', () => {
+test('local-parser：每天响铃 / 只在工作日响铃', () => {
   const state = createState();
-  const now = new Date(2026, 11, 11, 10, 30, 0); // 周五
-  const result = parseLocal('下周一调休上班', state, { now });
-  assert.equal(result.ok, true);
-  assert.equal(result.operations[0].op, 'calendar');
-  assert.equal(result.operations[0].kind, 'workday');
-  assert.equal(result.operations[0].date, '2026-12-14');
+  const everyDay = parseLocal('改成每天响铃', state);
+  assert.equal(everyDay.ok, true);
+  assert.equal(everyDay.operations[0].op, 'setDays');
+  assert.deepEqual(everyDay.operations[0].days, [1, 2, 3, 4, 5, 6, 7]);
+  assert.equal(everyDay.operations[0].ids.length, state.schedules.length);
+  const weekday = parseLocal('只在工作日响铃', state);
+  assert.deepEqual(weekday.operations[0].days, [1, 2, 3, 4, 5]);
 });
 
 test('local-parser：课间改成 10 分钟（有 timetable.config 时生成 regenerate）', () => {
@@ -248,6 +253,8 @@ test('local-parser：空指令返回 ok:false', () => {
 test('operations：OPERATIONS_DOC 覆盖关键操作与规则', () => {
   assert.match(OPERATIONS_DOC, /"op":"shift"/);
   assert.match(OPERATIONS_DOC, /"op":"regenerateTimetable"/);
+  assert.match(OPERATIONS_DOC, /"op":"setDays"/);
+  assert.match(OPERATIONS_DOC, /"op":"muteDay"/);
   assert.match(OPERATIONS_DOC, /不要臆造 id/);
 });
 
@@ -338,6 +345,34 @@ test('operations：applyOperations 越界平移丢弃并 warning', () => {
   assert.equal(result.ok, true);
   assert.equal(draft.schedules.find((item) => item.id === 'sched-1').time, '00:02');
   assert.ok(result.warnings.some((message) => message.includes('超出当天范围')));
+});
+
+test('operations：setDays 改星期、muteDay/unmuteDay 停铃与恢复', () => {
+  const state = createState();
+  const draft = structuredClone(state);
+
+  const days = applyOperations(draft, [{ op: 'setDays', ids: ['sched-1'], days: [1, 2, 3, 4, 5, 6, 7] }]);
+  assert.equal(days.ok, true);
+  assert.deepEqual(draft.schedules.find((item) => item.id === 'sched-1').days, [1, 2, 3, 4, 5, 6, 7]);
+
+  const empty = applyOperations(draft, [{ op: 'setDays', ids: ['sched-1'], days: [] }]);
+  assert.equal(empty.ok, true);
+  assert.deepEqual(draft.schedules.find((item) => item.id === 'sched-1').days, [1, 2, 3, 4, 5, 6, 7], '空数组等价于每天');
+
+  const mute = applyOperations(draft, [{ op: 'muteDay', date: '2026-12-12', name: '校庆' }]);
+  assert.equal(mute.ok, true);
+  assert.equal(draft.calendar.overrides.length, 1);
+  assert.equal(draft.calendar.overrides[0].kind, 'holiday');
+  assert.equal(draft.calendar.overrides[0].name, '校庆');
+
+  const unmute = applyOperations(draft, [{ op: 'unmuteDay', date: '2026-12-12' }]);
+  assert.equal(unmute.ok, true);
+  assert.equal(draft.calendar.overrides.length, 0);
+
+  assert.equal(validateOperations(state, [{ op: 'setDays', ids: ['sched-1'], days: [9] }]).ok, false);
+  assert.equal(validateOperations(state, [{ op: 'setDays', ids: ['nope'], days: [1] }]).ok, false);
+  assert.equal(validateOperations(state, [{ op: 'muteDay', date: '2026-13-40' }]).ok, false);
+  assert.equal(validateOperations(state, [{ op: 'muteDay', date: '2026-12-12' }]).ok, true);
 });
 
 test('operations：regenerateTimetable 调用真实的 timetable 生成器', async (t) => {

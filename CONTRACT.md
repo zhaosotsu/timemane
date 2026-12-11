@@ -8,8 +8,8 @@ TimeMane 是部署在学校局域网内的「打铃中控台」：
 
 - **中控台 Web 应用**：电脑（Windows，作为服务器）打开 `http://127.0.0.1:8787`；手机（Android）在同一 WiFi 打开 `http://<电脑局域网IP>:8787`，可「添加到主屏幕」当原生 App 用。
 - **远程访问（可选）**：内置 Cloudflare Tunnel 管理。老师不在学校时可手动开启隧道，手机用移动流量通过 HTTPS 域名打开中控台；**必须先启用 PIN**、默认关闭、不随服务器自动启动，配置存 `data/tunnel.json`。
-- **统一管理**：一套数据（作息表 / 铃声 / 音箱 / 调休日历 / 日志）存在服务器上，Windows 与 Android 通过 SSE 实时联动同步，改一处全部端立即刷新。
-- **定时打铃**：每天按星期 + 调休日历在固定时间点，把铃声推送到局域网内的小爱同学（DLNA/UPnP 音箱）。
+- **统一管理**：一套数据（作息表 / 铃声 / 音箱 / 停铃日历 / 日志）存在服务器上，Windows 与 Android 通过 SSE 实时联动同步，改一处全部端立即刷新。
+- **定时打铃**：默认**每天**（含周末）按日程的执行星期在固定时间点，把铃声推送到局域网内的小爱同学（DLNA/UPnP 音箱）；唯一的例外是「停铃日」，那天完全不响铃。
 - **发声渠道**：主通道 = 局域网 DLNA 音箱（小爱音箱需在「小爱音箱 App → 我的 → DLNA 音乐播放」中开启）。备用通道 = 服务器本机音频输出；「模拟模式」= 只记日志不出声，用于演示与排错。
 
 目标用户：学校电教/总务老师。要求「打开就能用、断网也能用（纯局域网）、不懂技术也能上手」。
@@ -165,7 +165,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
   "schedules": [
     {
       "id": "sched-ab12cd34",
-      "name": "第一节课", "time": "08:00", "days": [1,2,3,4,5],   // 1=周一 ... 7=周日
+      "name": "第一节课", "time": "08:00", "days": [1,2,3,4,5],   // 1=周一 ... 7=周日；空数组=每天（新日程默认每天）
       "bellId": "builtin-class",
       "type": "class",               // class|break|pre|lunch|dismiss|activity|notice|emergency|custom
       "enabled": true,
@@ -176,13 +176,11 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
   ],
 
   "calendar": {
-    "termStart": "2026-02-24", "termEnd": "2026-07-10",   // （展示用）
-    "overrides": [                 // 调休/临时调整，按日期覆盖
-      { "date": "2026-05-01", "kind": "holiday", "name": "劳动节", "skip": [], "extra": [] },
-      { "date": "2026-02-22", "kind": "workday", "name": "调休上班", "skip": [], "extra": [] },
-      { "date": "2026-12-11", "kind": "custom", "name": "考试",
-        "skip": ["sched-ab12cd34"],
-        "extra": [{ "time": "08:30", "bellId": "builtin-pre", "name": "考试预备", "volume": 70, "targets": ["all"] }] }
+    "termStart": "2026-02-24", "termEnd": "2026-07-10",   // 仅存档/展示用，不影响打铃
+    "overrides": [                 // 停铃日：kind="holiday" 的日期当天完全不响铃
+      { "date": "2026-05-01", "kind": "holiday", "name": "劳动节", "skip": [], "extra": [] }
+      // 旧数据兼容：kind="workday"（原「调休上班」）等价于取消停铃；
+      // kind="custom" 仍按 skip/extra 执行，但界面与 AI 不再生成。
     ]
   },
 
@@ -207,7 +205,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 ### 5.1 字段规则
 
 - `schedule.time`：`HH:MM`（24 小时，两位）。
-- `schedule.days`：ISO 星期 1..7（周一=1，周日=7）。空数组 = 每天。
+- `schedule.days`：ISO 星期 1..7（周一=1，周日=7）。空数组 = 每天；**新建日程、AI 新增日程、按节次生成的作息默认每天（`[1..7]`）**，内置模板（小学/初中/高中）默认周一至周五。是否执行只看当天星期是否在 `days` 中，与周末/学期起止无关。
 - `schedule.targets`：`["all"]` 或 speaker id 数组；引用了不存在的音箱时播放会跳过并告警。
 - `bells`：内置 id 以 `builtin-` 开头且不可删除；上传的 id 以 `bell-` 开头。
 - 客户端状态**必须去掉** `settings.pinHash`，改为 `settings.pinEnabled: boolean` 供前端判断是否显示登录页。
@@ -221,17 +219,18 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 
 对任意日期 `D`：
 
-1. 找 `calendar.overrides` 中 `date === D` 的条目：
-   - `kind: "holiday"` → 当天不执行任何常规铃声（`extra` 仍执行）。
-   - `kind: "workday"` → 即使 D 是周末也按正常作息执行。
-   - `kind: "custom"` → 常规课表仍执行，但 `skip` 中的 schedule id 不执行，`extra` 额外附加。
-   - 没有覆盖时：周一至周五 `school`，周六周日 `weekend`（不执行）。
-2. `skip`/`extra` 也允许出现在任何 kind 上（holiday 除外不执行常规）；`extra` 每项形如 `{time, bellId, name, volume?, targets?}`，其 key 为 `override:<date>:<index>`（为保证稳定，按数组下标）。
-3. `holiday` 时 `runtime` 的 `dayPlan.items` 只含 extra，`dayType: "holiday"`，`notes` 含调休名称。
+1. **默认每天都会响铃**（含周末）：不再因周末、学期起止或「假日」自动静音；某条日程是否执行只看 `days` 是否包含 `D` 的星期。
+2. 找 `calendar.overrides` 中 `date === D` 的条目：
+   - `kind: "holiday"` → **停铃日**：当天不执行任何常规铃声（`extra` 仍执行，仅用于旧数据兼容）。
+   - 没有覆盖 → 正常响铃。
+   - 旧数据兼容：`kind: "workday"`（原「调休上班」）等价于正常响铃（即取消停铃）；`kind: "custom"` 仍按 `skip` / `extra` 执行，但界面与 AI 不再生成这类记录。
+3. `skip`/`extra` 仅旧数据兼容：`skip` 中的 schedule id 当天不执行；`extra` 每项形如 `{time, bellId, name, volume?, targets?}`，其 key 为 `override:<date>:<index>`。新功能一律用「停铃日」（holiday）表达整天静音，个别日程静音用停用/执行星期。
+4. `holiday` 时 `runtime.today.items` 只含 extra，`dayType: "holiday"`，`notes` 含停铃名称；其余情况 `dayType` 恒为 `"school"`（不再有 `weekend` / `workday` 类型）。
 
 ## 6. 调度器行为
 
 - 主循环每 **1000ms** tick 一次（服务器启动立即先跑一次）。
+- 日程执行规则：**默认每天都会按每条日程的 `days` 执行（含周末）**；不存在「工作日/假日/学期起止」自动静音，唯一的例外是 `calendar.overrides` 中 `kind="holiday"` 的「停铃日」——当天不执行常规日程。
 - 到点判定：`HH:MM` 与当前分钟相同，且该条目当天未触发（`runtime.fired[date]` 记录 key `schedule:<id>` / `override:<date>:<i>`）；允许 90 秒宽限（服务器卡顿/重启后补播，日志标「补播」）。
 - 触发时：若 `settings.muteAll` → 记 `skip` 日志、标记已触发、不发声；否则调用 player。
 - 音频链路与语音播报是两条独立通道：每次触发都先尝试音频（有已启用音箱走 DLNA；没有音箱但 `settings.localFallback` 为真时走服务器声卡；两者都没有时才记「无音箱」失败日志），然后按需执行语音播报。**不能因为开了语音播报就跳过本机声卡兜底**（v1.8.1 修复）。
@@ -285,7 +284,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | GET | `/api/ai/status` | AI 调整课表状态（不返回 Key） | `{ enabled, configured, hasKey, baseUrl, model, filePath }` |
 | PATCH | `/api/ai/settings` | `{ enabled?, baseUrl?, model?, apiKey? }`；`apiKey` 空字符串=清除，Key 存 `data/ai.json` | `{ state, runtime, ai }` |
 | POST | `/api/ai/test` | 测试大模型连通性 | `{ ok, message }` |
-| POST | `/api/ai/parse` | `{ instruction }`（≤500 字）；启用且有 Key 走大模型，否则/失败回退本地规则 | `{ source:"llm"\|"local", ok, summary, operations, warnings, message? }` |
+| POST | `/api/ai/parse` | `{ instruction }`（≤500 字）；启用且有 Key 走大模型（模型输出未通过校验会把错误回灌重试 1 次），否则/失败回退本地规则 | `{ source:"llm"\|"local", ok, summary, operations, warnings, message? }` |
 | POST | `/api/ai/apply` | `{ operations }` 应用预览过的操作（支持撤销最近一次） | `{ state, runtime, ok, changed, summary, diff, warnings }` |
 | POST | `/api/ai/undo` | 撤销最近一次 AI 处理 | `{ state, runtime, ok, message }` |
 | GET | `/api/tunnel` | 远程访问状态（token 只返回 `hasToken`，`logTail` 已打码）：`{ supported, binaryInstalled, binaryPath, pinRequired, state, running, mode, url, startedAt, lastError, logTail, config:{mode,hostname,hasToken} }` | 同左 |
@@ -307,11 +306,13 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | POST | `/api/play` | 手动播放：`{ bellId, targets?:["all"]\|ids, volume?, name? }` | `{ results:[{speakerId,speakerName,ok,detail}], state, runtime }` |
 | POST | `/api/stop` | 停止：`{ targets? }` | `{ results, state, runtime }` |
 | POST | `/api/volume` | 全局/目标音量：`{ volume, targets? }` | `{ results, state, runtime }` |
-| PUT | `/api/calendar` | 整体替换 `{ termStart?, termEnd?, overrides? }`（会校验） | `{ state, runtime }` |
+| PUT | `/api/calendar` | 整体替换 `{ termStart?, termEnd?, overrides? }`（会校验；`overrides` 仅 `kind="holiday"` 为停铃日，`workday`/`custom` 仅旧数据兼容，`termStart`/`termEnd` 不影响打铃） | `{ state, runtime }` |
 | DELETE | `/api/logs` | 清空日志 | `{ state, runtime }` |
 | GET | `/api/logs?limit=200` | 日志（倒序） | `{ logs }` |
 | GET | `/api/backup` | 导出备份 | `{ exportedAt, version, state }`（去掉 secret/pinHash） |
 | POST | `/api/backup` | 导入：`{ state }`，normalize 后整体替换 | `{ state, runtime }` |
+
+> AI 调整操作 schema 以 `src/ai/operations.js` 的 `OPERATIONS_DOC` 为准：除平移/改时间/换铃/音量/启停/删除/新增日程（`days` 省略默认每天）/正式铃/按节次重生成外，新增 `setDays`（改执行星期，`days:[]` 或 `[1..7]` = 每天）、`muteDay`（停铃日）、`unmuteDay`（取消停铃）。旧 `calendar` / `calendarRemove` 保留兼容（`kind="holiday"` 等同停铃、`kind="workday"` 等同取消停铃；旧 `kind="custom"` 不再支持）。
 
 ### 7.4 音频与静态资源
 
@@ -411,16 +412,16 @@ player.discover({ timeoutMs })
 
 1. **登录页**：`GET /api/auth` 若 `pinEnabled` 显示 PIN 输入（大数字键盘友好），提交 `/api/login`，token 存 `localStorage`；401 时清 token 回登录页。未设 PIN 直接进主界面。
 2. **总览 Dashboard**：
-   - 顶部栏：学校名（点击可改）、当前日期/星期、模式徽章（模拟模式/静音/离线）、服务器局域网地址、当前在线中控台设备（Windows/Android 小图标）、音量快捷面板（点击展开：全局音量滑杆 + 快捷档位 + 全局静音 + 各音箱音量，任何页面都能调）。
-   - 大号实时时钟 + 「下一条铃声」卡片（名称、时间、倒计时 00:12:34、将由哪些音箱播放）。
-   - 今日时间轴：按时序列出今天全部条目（已播/待播/已跳过；调休日显示说明），每项可「立即播放」。
+   - 顶部栏：学校名（点击可改）、当前日期/星期、模式徽章（模拟模式/静音/离线）、**日期徽标（「每天响铃」或「停铃日」）**、服务器局域网地址、当前在线中控台设备（Windows/Android 小图标）、音量快捷面板（点击展开：全局音量滑杆 + 快捷档位 + 全局静音 + 各音箱音量，任何页面都能调）。
+   - 大号实时时钟 + 「下一条铃声」卡片（名称、时间、倒计时 00:12:34、将由哪些音箱播放；跨天时标注「明天」或具体日期，如「12月18日」）。
+   - 今日时间轴：按时序列出今天全部条目（已播/待播/已跳过；停铃日显示说明），每项可「立即播放」。
    - 快捷操作：手动播放（选铃声）、全部停止、音量滑杆（作用于所有音箱）、静音开关、试听（浏览器本地）。
    - 播放中状态条：正在播放的铃声/目标音箱/剩余时间/停止按钮。
    - 若 `runtime.speakers` 无在线音箱，显示引导卡片（去发现音箱 / 开启模拟模式）；**无音箱且 `settings.localFallback` 开启时**，改为显示「到点用本机声卡播放」提示卡：含「测试本机出声」（走 `POST /api/play`，无音箱时服务端本机兜底）、去发现音箱、去设置，并附 `tools\autostart.bat` / `tools\doctor.bat` 提示。
-3. **作息表 Schedules**：列表/表格（时间、名称、星期、铃声、目标、音量、启用），支持新增/编辑（弹窗：时间选择、星期多选、铃声下拉+试听、目标多选、音量滑块、类型、备注）、删除、单条启停、**行内快速调整**（点时间可输入或 ±1/±5/±10 分钟；点铃声弹出可试听的铃声选择器并即时生效；点音量弹出滑杆，可「跟随全局」或单独设置）、**批量操作**（启停/换铃声/设音量/删除/整体平移分钟，平移支持快捷档位）；「从模板生成」按钮（小学/初中/高中）；键盘可操作（Enter 保存、Esc 取消）。
+3. **作息表 Schedules**：列表/表格（时间、名称、星期、铃声、目标、音量、启用），支持新增/编辑（弹窗：时间选择、星期多选（**新日程默认每天**，快捷按钮「每天 / 周一至周五 / 周末」）、铃声下拉+试听、目标多选、音量滑块、类型、备注）、删除、单条启停、**行内快速调整**（点时间可输入或 ±1/±5/±10 分钟；点铃声弹出可试听的铃声选择器并即时生效；点音量弹出滑杆，可「跟随全局」或单独设置）、**批量操作**（启停/换铃声/设音量/删除/整体平移分钟，平移支持快捷档位）；「从模板生成」按钮（小学/初中/高中，模板默认周一至周五）；「按节次生成」默认每天；键盘可操作（Enter 保存、Esc 取消）。
 4. **铃声库 Bells**：内置/自定义铃声卡片（名称、类型、时长、使用情况、试听、在音箱试播）；每张卡片有「**适用于**」入口（按钮显示已用于 N 条日程）与右上角 `⋯` 菜单（适用于日程 / 本机试听 / 音箱试播 / 重命名 / 删除）——「适用于…」弹窗可搜索 + 按类型筛选日程并勾选，应用即通过 `POST /api/schedules/bulk`（`action:"bell"`）批量生效；已在用该铃声的日程锁定勾选。上传自定义音频（拖拽/选择文件，显示上传进度与错误），重命名、删除（引用中给出提示）。
 5. **音箱 Speakers**：`发现音箱`（SSDP，带 loading 与结果列表，一键添加）、手动添加（IP + 端口，探测成功再保存）、每个音箱卡片（在线状态、模型、地址、位置、启用开关、单独音量、测试播放、删除、重命名）；显示「如何开启小爱 DLNA」帮助入口（文案见 docs）。
-6. **日历 Calendar**：月历视图，标记调休/假日，点击日期添加覆盖（假日/调休上班/自定义：跳过某些日程 + 额外铃声），学期起止日期；今日生效说明。
+6. **日历 Calendar**：默认每天响铃，页面只管理「停铃日」——顶部「响铃规则」卡片显示今天/明天是否响铃与条数，并提供一键「停铃 / 恢复响铃」；月历点日期可设为「正常响铃 / 停铃」+ 可选名称；「停铃日」列表可逐个「恢复响铃」。不再展示学期起止、调休上班、自定义覆盖（这些旧数据仍兼容执行）。
 7. **日志 Logs**：按时间倒序列出（类型、结果色标、详情、来源），筛选（全部/打铃/错误），清空。
 8. **设置 Settings**：学校名、默认音量、静音、模拟模式、本机兜底（含「测试本机出声」按钮，走 `POST /api/play`，无音箱时由服务端本机声卡兜底；与浏览器「本机试听」不是一回事）、自动发现、优先 mp3、外观主题（浅色/深色/跟随系统）、PIN 设置/取消、备份导出（下载 JSON）、导入（选择 JSON）、关于（版本/服务器信息）；显示服务器时间与局域网地址，方便手机输入。
 9. **实时喊话 Talk**：手机当麦克风 → 服务器 WebSocket 转发 → 电脑播放端窗口用本机声卡实时播放。页面包含：电脑播放端卡片（打开独立小窗口 `/player.html`、播放端在线数、HTTPS 状态）、手机说话卡片（开始/停止说话、电平条、计时、已发送帧数、麦克风权限/HTTPS 提示）、使用步骤说明；非 HTTPS 页面显示「改用 https://IP:8443」的操作提示；同一时间仅一台手机说话。
@@ -450,7 +451,7 @@ player.discover({ timeoutMs })
 4. `docs/windows-deploy.md`：Node 安装、双击 `start-windows.bat`、Windows 防火墙放行 8787 与 SSDP（UDP 1900 出站）、开机自启（任务计划程序 / shell:startup 快捷方式）、局域网固定 IP 建议。
 5. `docs/faq.md`：无声音、找不到音箱、倒计时不动、日志解读、数据备份恢复、修改端口（`PORT` 环境变量）。
 6. `docs/api.md`：接口简表（可直接引用本契约 §7）。
-7. `docs/usage.md`：老师视角使用手册：10 分钟上线、首次配置（设置/PIN/音箱/作息表模板/调休日历）、演练验收、日常操作、按场景查操作、定期检查清单与常见坑。
+7. `docs/usage.md`：老师视角使用手册：10 分钟上线、首次配置（设置/PIN/音箱/作息表模板/停铃日）、演练验收、日常操作、按场景查操作、定期检查清单与常见坑。
 8. `docs/xiaomi-tts.md`：小爱云端语音播报（可选通道）：适用型号、账号凭据准备、启用步骤、限制与排错。
 9. `docs/phone-talk.md`：实时喊话：原理与限制、HTTPS 证书生成（`tools/make-cert.bat`）、播放端使用、手机访问、延迟/音质、排错表与安全说明。
 10. `docs/pc-only.md`：只用电脑打铃：方案对比（电脑声卡 / DLNA 音箱 / 小爱云端播报 / 闲置手机 / 蓝牙）、接线、防睡眠（`tools\fix-sleep.bat`）、开机自启与自动登录（`tools\autostart.bat`）、`tools\doctor.bat` 体检项目与「失效」排查表、维护命令。
@@ -469,7 +470,7 @@ player.discover({ timeoutMs })
 - 只用电脑打铃：`tools\autostart.ps1`（安装/卸载/状态/停止）在 Windows PowerShell 5.1 下可运行，快捷方式指向 `tools\start-hidden.vbs`；`tools\doctor.ps1` 只读输出体检结果且不修改系统设置；`tools\fix-sleep.bat` 通过 UAC 自提权执行 `powercfg`。
 - 单文件 EXE：`tools\build-exe.ps1` 构建成功产出 `dist\TimeMane.exe`；`TimeMane.exe --silent` 能首次解压并启动（`/api/health` 返回 `name=timemane` 与当前版本）、`--stop` 能停止、`--import-data <dir>` 能导入原 `data`；内置 `node\node.exe` 被 `start-hidden.vbs` 优先使用；启动器源码在 Windows 自带 csc（.NET Framework 4.x）下编译通过。
 - 远程访问：未启用 PIN 时 `POST /api/tunnel/start` 返回 `409 PIN_REQUIRED`；未安装 cloudflared 时返回 `409 CLOUDFLARED_MISSING`；`GET /api/tunnel` 不返回 token 明文且 `logTail` 中 token 为 `***`；隧道不随服务器启动自动开启。真实快速隧道需从公网访问 `/api/health` 验证（PIN 登录后），固定域名由 lead 用真实 token 验证。
-- 调度器单测（lead）：日历覆盖、周末/调休、skip/extra、fired 去重、宽限补播、next 跨天、时区本地时间正确。
+- 调度器单测（lead）：停铃日、日程 `days` 匹配（含周末每天响铃）、旧 kind 兼容、`skip`/`extra`、fired 去重、宽限补播、next 跨天、时区本地时间正确。
 - 前端：Chrome 无报错打开（控制台 error 为空），主要流程手工可用；`/manifest.webmanifest` 与 `/sw.js` 可访问；移动端 375px 无横向滚动。
 - 所有 Agent 完成后在报告里列出：改动文件、运行过的命令与结果、未解决风险、给 lead 的集成注意事项。
 

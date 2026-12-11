@@ -40,13 +40,21 @@ const TYPE_DEFAULT_BELL = {
   custom: 'builtin-notice',
 };
 
-const CALENDAR_KINDS = ['holiday', 'workday', 'custom'];
+const CALENDAR_KINDS = ['holiday', 'workday'];
 
-const CALENDAR_KIND_LABELS = {
-  holiday: '放假',
-  workday: '调休上班',
-  custom: '临时调整',
-};
+/** 每天（空数组语义也是每天；统一用 1-7 表达） */
+const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+
+const WEEKDAY_SHORT = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+/** 星期数组 → 「每天 / 周一至周五 / 周末 / 周一、周三」 */
+function describeDays(days) {
+  const list = [...new Set(days)].sort((a, b) => a - b);
+  if (list.length === 0 || list.length === 7) return '每天';
+  if (list.length === 5 && list.every((d, index) => d === index + 1)) return '周一至周五';
+  if (list.length === 2 && list[0] === 6 && list[1] === 7) return '周末';
+  return list.map((d) => WEEKDAY_SHORT[d - 1]).join('、');
+}
 
 /** 供提示词使用的操作 schema 摘要（英文 JSON schema + 中文规则） */
 export const OPERATIONS_DOC = `operations 是一个数组，按顺序执行；每项是一个操作对象：
@@ -57,16 +65,23 @@ export const OPERATIONS_DOC = `operations 是一个数组，按顺序执行；�
 4) 改音量 {"op":"setVolume","ids":["sched-xxx"],"volume":60}     // volume=null 表示跟随全局默认音量
 5) 启用 {"op":"enable","ids":[...]}；停用 {"op":"disable","ids":[...]}；删除 {"op":"delete","ids":[...]}
 6) 新增日程 {"op":"addSchedule","schedule":{"name":"第一节上课","time":"08:00","days":[1,2,3,4,5],"bellId":"builtin-class","type":"class","volume":null}}
-   days 省略默认 [1,2,3,4,5]；bellId/type 省略时按 type 自动匹配默认铃声。
-7) 放假/调休 {"op":"calendar","date":"2026-12-12","kind":"holiday","name":"临时放假"}
-   kind: holiday=放假；workday=调休上班/补课；custom=临时调整。
-8) 取消某天覆盖 {"op":"calendarRemove","date":"2026-12-12"}
-9) 正式铃 {"op":"formalBell","enabled":true,"offsetMinutes":2}   // offsetMinutes 取值 1-15
-10) 按节次重生成整份作息 {"op":"regenerateTimetable","config":{...},"mode":"replace"}
+   days 省略默认每天 [1,2,3,4,5,6,7]；bellId/type 省略时按 type 自动匹配默认铃声。
+7) 改哪些天响铃 {"op":"setDays","ids":["sched-xxx"],"days":[1,2,3,4,5,6,7]}
+   days 是星期数组（周一=1 … 周日=7）；[] 或 [1,2,3,4,5,6,7] 都表示每天；工作日= [1,2,3,4,5]；只周末= [6,7]。
+   用户说「每天响铃」「包括周末都要响」「只在工作日响」时都用这个操作，把相关日程的 days 设置好。
+8) 某天停铃 {"op":"muteDay","date":"2026-10-01","name":"国庆节"}   // 这一天完全不响铃（假日/临时停铃）
+9) 取消某天停铃 {"op":"unmuteDay","date":"2026-10-01"}            // 恢复成正常响铃
+10) 正式铃 {"op":"formalBell","enabled":true,"offsetMinutes":2}   // offsetMinutes 取值 1-15
+11) 按节次重生成整份作息 {"op":"regenerateTimetable","config":{...},"mode":"replace"}
     config 为作息生成参数（如 periodMinutes/breakMinutes）；mode: replace=替换全部日程，append=追加。
 
 中文规则：
-- 日期一律使用服务器本地时间，格式 YYYY-MM-DD；"明天/下周一"等相对说法必须先换算成具体日期。
+- 本系统默认「每天响铃」：包括周末在内的任何日期都会按日程执行，不再自动区分工作日/假日。
+- 唯一的例外是停铃日：只有 muteDay 标记的日期不响铃；unmuteDay 取消停铃。
+- 用户说「改成每天响铃 / 每天都响」→ 对相关日程用 setDays，days 设为 [] 或 [1,2,3,4,5,6,7]。
+- 用户说「明天/后天/下周一不响铃、放假、停铃」→ 先把相对说法换算成 YYYY-MM-DD，再用 muteDay。
+- 用户说「恢复响铃 / 明天正常响铃」→ unmuteDay。
+- 日期一律使用服务器本地时间，格式 YYYY-MM-DD。
 - 只能使用摘要中真实出现的 日程 id / 铃声 id，绝对不要臆造 id。
 - 不确定用户意图时返回空 operations，并在 summary 中说明需要用户补充什么。
 - 输出必须是 JSON 对象 {"summary":"一句话中文概括","operations":[...]}，不要输出解释或 Markdown 代码块。`;
@@ -377,12 +392,47 @@ export function validateOperations(state, operations) {
         }
         break;
       }
+      case 'setDays': {
+        const ids = operation.ids;
+        if (!Array.isArray(ids) || ids.length === 0) {
+          fail('ids 必须是非空数组');
+          break;
+        }
+        for (const id of ids) {
+          if (typeof id !== 'string' || !scheduleExists(id)) fail(`日程 ${String(id)} 不存在`);
+        }
+        if (!Array.isArray(operation.days)) {
+          fail('days 必须是数组');
+          break;
+        }
+        for (const day of operation.days) {
+          if (!Number.isInteger(day) || day < 1 || day > 7) fail(`days 含非法星期：${String(day)}`);
+        }
+        break;
+      }
+      case 'muteDay': {
+        if (!isValidDateKey(operation.date)) {
+          fail(`日期不合法：${String(operation.date)}（应为 YYYY-MM-DD）`);
+        }
+        if (operation.name !== undefined && (typeof operation.name !== 'string' || operation.name.length > 40)) {
+          fail('name 必须是不超过 40 字的字符串');
+        }
+        break;
+      }
+      case 'unmuteDay': {
+        if (!isValidDateKey(operation.date)) {
+          fail(`日期不合法：${String(operation.date)}（应为 YYYY-MM-DD）`);
+        }
+        break;
+      }
       case 'calendar': {
         if (!isValidDateKey(operation.date)) {
           fail(`日期不合法：${String(operation.date)}（应为 YYYY-MM-DD）`);
         }
         if (!CALENDAR_KINDS.includes(operation.kind)) {
-          fail(`未知日历类型：${String(operation.kind)}（holiday/workday/custom）`);
+          fail(
+            `未知日历类型：${String(operation.kind)}（holiday=停铃日 / workday=取消停铃）`,
+          );
         }
         if (operation.name !== undefined && (typeof operation.name !== 'string' || operation.name.length > 40)) {
           fail('name 必须是不超过 40 字的字符串');
@@ -600,12 +650,12 @@ function runOperations(state, operations, context) {
         const type = SCHEDULE_TYPES.includes(row.type) ? row.type : 'class';
         const days = Array.isArray(row.days)
           ? [...new Set(row.days.filter((day) => Number.isInteger(day) && day >= 1 && day <= 7))].sort((a, b) => a - b)
-          : [1, 2, 3, 4, 5];
+          : [...EVERY_DAY];
         const schedule = {
           id: newId('sched'),
           name: row.name.trim().slice(0, 40),
           time: normalizeTime(row.time),
-          days,
+          days: days.length ? days : [...EVERY_DAY],
           bellId:
             typeof row.bellId === 'string' && findBell(state, row.bellId)
               ? row.bellId
@@ -622,25 +672,103 @@ function runOperations(state, operations, context) {
         summaryParts.push(`新增日程「${schedule.name}」（${schedule.time}）`);
         break;
       }
-      case 'calendar': {
-        if (!isPlainObject(state.calendar)) state.calendar = { termStart: '', termEnd: '', overrides: [] };
+      case 'setDays': {
+        const ids = new Set(operation.ids);
+        const next = [...new Set(operation.days.map(Number).filter((day) => Number.isInteger(day) && day >= 1 && day <= 7))].sort(
+          (a, b) => a - b,
+        );
+        const normalized = next.length ? next : [...EVERY_DAY];
+        let count = 0;
+        for (const schedule of state.schedules) {
+          if (!schedule || !ids.has(schedule.id)) continue;
+          const current = Array.isArray(schedule.days) && schedule.days.length ? [...schedule.days].sort((a, b) => a - b) : [...EVERY_DAY];
+          if (current.length === normalized.length && current.every((day, index) => day === normalized[index])) continue;
+          const before = pickSchedule(schedule);
+          schedule.days = [...normalized];
+          count += 1;
+          appliedCount += 1;
+          markUpdated(before, schedule);
+        }
+        summaryParts.push(`${count} 条日程改为「${describeDays(normalized)}」响铃`);
+        break;
+      }
+      case 'muteDay': {
+        if (!isPlainObject(state.calendar)) {
+          state.calendar = { termStart: '', termEnd: '', overrides: [] };
+        }
         if (!Array.isArray(state.calendar.overrides)) state.calendar.overrides = [];
         const name = typeof operation.name === 'string' ? operation.name.trim().slice(0, 40) : '';
         const existing = state.calendar.overrides.find((item) => item && item.date === operation.date);
         if (existing) {
           const before = { kind: existing.kind, name: existing.name || '' };
-          existing.kind = operation.kind;
+          existing.kind = 'holiday';
           existing.name = name;
-          if (!Array.isArray(existing.skip)) existing.skip = [];
-          if (!Array.isArray(existing.extra)) existing.extra = [];
-          if (diff) diff.calendar.push({ action: 'update', date: operation.date, kind: operation.kind, name, before });
+          existing.skip = [];
+          existing.extra = [];
+          if (diff) diff.calendar.push({ action: 'update', date: operation.date, kind: 'holiday', name, before });
         } else {
-          state.calendar.overrides.push({ date: operation.date, kind: operation.kind, name, skip: [], extra: [] });
-          if (diff) diff.calendar.push({ action: 'add', date: operation.date, kind: operation.kind, name });
+          state.calendar.overrides.push({ date: operation.date, kind: 'holiday', name, skip: [], extra: [] });
+          if (diff) diff.calendar.push({ action: 'add', date: operation.date, kind: 'holiday', name });
         }
         state.calendar.overrides.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
         appliedCount += 1;
-        summaryParts.push(`${operation.date} 标记为${CALENDAR_KIND_LABELS[operation.kind]}`);
+        summaryParts.push(`${operation.date} 设为停铃日${name ? `（${name}）` : ''}`);
+        break;
+      }
+      case 'unmuteDay': {
+        const beforeCount = Array.isArray(state.calendar?.overrides) ? state.calendar.overrides.length : 0;
+        if (beforeCount === 0) {
+          warnings.push(`${operation.date} 本来就不是停铃日，已跳过`);
+          summaryParts.push('没有需要取消的停铃日');
+          break;
+        }
+        state.calendar.overrides = state.calendar.overrides.filter(
+          (item) => !item || item.date !== operation.date,
+        );
+        const removed = beforeCount - state.calendar.overrides.length;
+        if (removed === 0) {
+          warnings.push(`${operation.date} 本来就不是停铃日，已跳过`);
+          summaryParts.push('没有需要取消的停铃日');
+        } else {
+          appliedCount += removed;
+          if (diff) diff.calendar.push({ action: 'remove', date: operation.date });
+          summaryParts.push(`取消 ${operation.date} 停铃（恢复每天响铃）`);
+        }
+        break;
+      }
+      case 'calendar': {
+        if (!isPlainObject(state.calendar)) state.calendar = { termStart: '', termEnd: '', overrides: [] };
+        if (!Array.isArray(state.calendar.overrides)) state.calendar.overrides = [];
+        const name = typeof operation.name === 'string' ? operation.name.trim().slice(0, 40) : '';
+        if (operation.kind === 'holiday') {
+          const existing = state.calendar.overrides.find((item) => item && item.date === operation.date);
+          if (existing) {
+            existing.kind = 'holiday';
+            existing.name = name;
+            existing.skip = [];
+            existing.extra = [];
+          } else {
+            state.calendar.overrides.push({ date: operation.date, kind: 'holiday', name, skip: [], extra: [] });
+          }
+          if (diff) diff.calendar.push({ action: 'add', date: operation.date, kind: 'holiday', name });
+          appliedCount += 1;
+          summaryParts.push(`${operation.date} 设为停铃日${name ? `（${name}）` : ''}`);
+        } else {
+          // workday（历史「调休上班」语义）：每天都会响铃了，等价于取消停铃
+          const beforeCount = state.calendar.overrides.length;
+          state.calendar.overrides = state.calendar.overrides.filter(
+            (item) => !item || item.date !== operation.date,
+          );
+          if (beforeCount === state.calendar.overrides.length) {
+            warnings.push(`${operation.date} 本来就不是停铃日`);
+            summaryParts.push(`${operation.date} 本来就是正常响铃`);
+          } else {
+            if (diff) diff.calendar.push({ action: 'remove', date: operation.date });
+            appliedCount += 1;
+            summaryParts.push(`取消 ${operation.date} 停铃（恢复每天响铃）`);
+          }
+        }
+        state.calendar.overrides.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
         break;
       }
       case 'calendarRemove': {
@@ -727,7 +855,7 @@ function runOperations(state, operations, context) {
             id: newId('sched'),
             name: String(row.name || `日程 ${time}`).trim().slice(0, 40),
             time,
-            days: [1, 2, 3, 4, 5],
+            days: [...EVERY_DAY],
             bellId: defaultBellFor(state, type),
             type,
             enabled: true,

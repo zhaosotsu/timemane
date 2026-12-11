@@ -345,12 +345,12 @@ test('normalize 接受合法自定义值，null / 非对象 / 空星期回退默
 
   assert.deepEqual(normalizeTimetableConfig(null), TIMETABLE_DEFAULTS);
   assert.deepEqual(normalizeTimetableConfig('不是对象'), TIMETABLE_DEFAULTS);
-  assert.deepEqual(normalizeTimetableConfig({ days: [] }).days, [1, 2, 3, 4, 5]);
+  assert.deepEqual(normalizeTimetableConfig({ days: [] }).days, [1, 2, 3, 4, 5, 6, 7]);
 
   const config = normalizeTimetableConfig();
   config.days.push(6);
   config.morningPeriods = 0;
-  assert.deepEqual(TIMETABLE_DEFAULTS.days, [1, 2, 3, 4, 5]);
+  assert.deepEqual(TIMETABLE_DEFAULTS.days, [1, 2, 3, 4, 5, 6, 7]);
   assert.equal(TIMETABLE_DEFAULTS.morningPeriods, 4);
 });
 

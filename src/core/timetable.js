@@ -40,7 +40,7 @@ export const TIMETABLE_DEFAULTS = {
   eveningPeriodMinutes: 50,
   eveningBreakMinutes: 10,
   lightsOut: '22:00',
-  days: [1, 2, 3, 4, 5],
+  days: [1, 2, 3, 4, 5, 6, 7],
 };
 
 /** 配置里所有「HH:MM」时间字段 */

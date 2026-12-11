@@ -148,21 +148,24 @@ function parseOverrideIndex(key) {
   return m ? Number(m[2]) : null;
 }
 
-/** 后端未提供 dayPlan 时的兜底估算（周末/调休/假日/自定义覆盖） */
+/** 后端未提供 dayPlan 时的兜底估算（停铃日 / 临时调整） */
 function estimateDayPlan(state, dateISO) {
   const date = parseDateKey(dateISO);
   const dow = date ? isoWeekday(date) : isoWeekday();
   const overrides = state?.calendar?.overrides || [];
   const override = overrides.find((o) => o.date === dateISO) || null;
   const notes = [];
-  let dayType = dow >= 6 ? 'weekend' : 'school';
-  let skipIds = new Set();
+  const muted = Boolean(override && override.kind === 'holiday');
+  const dayType = muted ? 'holiday' : 'school';
+  const skipIds = new Set(override?.skip || []);
   const extraItems = [];
 
   if (override) {
-    dayType = override.kind || 'custom';
-    if (override.name) notes.push(override.name);
-    skipIds = new Set(override.skip || []);
+    if (muted) {
+      notes.push(override.name ? `停铃日：${override.name}` : '停铃日，不执行铃声');
+    } else if (skipIds.size || (override.extra && override.extra.length)) {
+      notes.push('今日有临时调整');
+    }
     (override.extra || []).forEach((extra, index) => {
       extraItems.push({
         key: `override:${dateISO}:${index}`,
@@ -185,17 +188,10 @@ function estimateDayPlan(state, dateISO) {
         estimated: true,
       });
     });
-    if (override.kind === 'holiday') {
-      dayType = 'holiday';
-      if (!override.name) notes.push('假日');
-      return { date: dateISO, dayType, notes, items: sortItems(extraItems), estimated: true };
-    }
   }
 
-  // 常规作息（周一至周五；调休工作日即使周末也执行）
-  const isWorkday = dayType === 'school' || dayType === 'workday';
   const items = [];
-  if (isWorkday) {
+  if (!muted) {
     for (const schedule of state?.schedules || []) {
       if (!schedule.enabled) continue;
       const days = Array.isArray(schedule.days) ? schedule.days : [];
@@ -213,11 +209,14 @@ function estimateDayPlan(state, dateISO) {
         remark: schedule.remark,
       }, items.length, dateISO));
     }
-  } else if (dayType === 'weekend') {
-    notes.push('周末不执行常规铃声');
   }
   for (const extra of extraItems) items.push(extra);
-  return { date: dateISO, dayType, notes, items: sortItems(items), estimated: true };
+  return { date: dateISO, dayType, notes, override, items: sortItems(items), estimated: true };
+}
+
+/** 指定日期（YYYY-MM-DD）的兜底计划：用于「明天」等非今日预览 */
+export function getDayPlanFor(state, dateISO) {
+  return estimateDayPlan(state, dateISO);
 }
 
 function sortItems(items) {
@@ -305,9 +304,9 @@ export function overrideForDate(state, key) {
 
 /** 覆盖类型 -> 中文 */
 export const OVERRIDE_KIND_LABEL = {
-  holiday: '假日',
-  workday: '调休上班',
-  custom: '自定义',
+  holiday: '停铃日',
+  workday: '正常响铃',
+  custom: '临时调整',
   // 派生类型：调度器在上课后自动生成的「正式铃」
   formal: '正式铃',
 };

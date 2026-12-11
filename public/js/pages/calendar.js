@@ -1,44 +1,24 @@
 /**
- * 日历页
- * 月历视图 + 调休/假日/自定义覆盖 + 学期起止
- * 数据通过 GET /api/state 的 calendar 字段获取，保存时 PUT /api/calendar 整体替换。
+ * 日历页（v1.11 起大幅简化）
+ *
+ * 规则只有一条：默认每天都会响铃（含周末）；把某一天设为「停铃日」，那一天就不响铃。
+ * 数据仍然是 GET /api/state 的 calendar.overrides（kind=holiday），保存走 PUT /api/calendar。
  */
 
 import {
   h,
   dateKey,
   parseDateKey,
-  pad2,
   fmtDateCN,
   WEEKDAY_CN,
   isoWeekday,
   addDays,
-  startOfDay,
-  fmtShortDateTime,
 } from '../util.js';
 import { icon } from '../icons.js';
 import { api } from '../api.js';
 import { getState, getRuntime, applySnapshot, serverNow } from '../store.js';
-import {
-  bellLabel,
-  findBell,
-  getDayPlan,
-  overrideForDate,
-  OVERRIDE_KIND_LABEL,
-} from '../model.js';
-import {
-  badge,
-  card,
-  emptyState,
-  formRow,
-  openModal,
-  pageHead,
-  runAction,
-  selectControl,
-  setBusy,
-  toast,
-  toastError,
-} from '../ui.js';
+import { getDayPlan, getDayPlanFor, overrideForDate } from '../model.js';
+import { badge, card, emptyState, formRow, openModal, pageHead, setBusy, toast, toastError } from '../ui.js';
 
 export const id = 'calendar';
 export const title = '日历';
@@ -56,6 +36,49 @@ function ensureView() {
   }
 }
 
+/** 某天是不是停铃日（只看 kind=holiday） */
+function isMuted(override) {
+  return Boolean(override && override.kind === 'holiday');
+}
+
+function weekdayLabelOf(key) {
+  const date = parseDateKey(key);
+  return date ? WEEKDAY_CN[isoWeekday(date) - 1] : '';
+}
+
+/** 覆盖数组里去掉某天 */
+function withoutDate(overrides, key) {
+  return (overrides || []).filter((item) => item && item.date !== key).map((item) => ({ ...item }));
+}
+
+/** 覆盖数组里把某天设为停铃日 */
+function withMute(overrides, key, name) {
+  const next = withoutDate(overrides, key);
+  next.push({ date: key, kind: 'holiday', name: name || '', skip: [], extra: [] });
+  next.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  return next;
+}
+
+async function putOverrides(overrides, successText, button) {
+  const state = getState();
+  if (button) setBusy(button, true);
+  try {
+    const res = await api.putCalendar({
+      termStart: state?.calendar?.termStart || '',
+      termEnd: state?.calendar?.termEnd || '',
+      overrides,
+    });
+    if (res && res.state) applySnapshot(res, 'mutation');
+    if (successText) toast(successText, { type: 'success' });
+    return true;
+  } catch (error) {
+    toastError(error);
+    return false;
+  } finally {
+    if (button) setBusy(button, false);
+  }
+}
+
 export function render(container, ctx) {
   const state = getState();
   const runtime = getRuntime();
@@ -63,15 +86,13 @@ export function render(container, ctx) {
   if (!state) return;
   ensureView();
 
-  const termStart = state.calendar?.termStart || '';
-  const termEnd = state.calendar?.termEnd || '';
   const overrides = state.calendar?.overrides || [];
   const plan = getDayPlan(state, runtime);
 
   container.append(
     pageHead({
       title: '日历',
-      desc: '设置学期起止、调休上班、节假日与临时铃声覆盖',
+      desc: '默认每天都会响铃；把某一天设为停铃日，那天就不响',
       actions: [
         h('button', {
           class: 'btn btn-ghost',
@@ -85,51 +106,78 @@ export function render(container, ctx) {
         }, icon('calendar', 16), '回到本月'),
       ],
     }),
-    termCard(termStart, termEnd, overrides, ctx),
+    ruleCard(state, plan, overrides, ctx),
     monthCard(state, overrides, ctx),
-    todayRuleCard(state, runtime, plan),
+    stopDaysCard(state, overrides, ctx),
   );
 }
 
-/* ---------------------------------------------------------------- 学期设置 */
+/* -------------------------------------------------------------- 响铃规则 */
 
-function termCard(termStart, termEnd, overrides, ctx) {
-  const startInput = h('input', { class: 'input', type: 'date', value: termStart });
-  const endInput = h('input', { class: 'input', type: 'date', value: termEnd });
-  const saveBtn = h('button', { class: 'btn btn-primary btn-sm', type: 'button' }, icon('check', 15), '保存学期');
-  saveBtn.addEventListener('click', async () => {
-    const start = startInput.value;
-    const end = endInput.value;
-    if (start && end && start > end) {
-      toast('学期结束日期不能早于开始日期', { type: 'warn' });
-      return;
-    }
-    const res = await runAction(saveBtn, () => api.putCalendar({
-      termStart: start,
-      termEnd: end,
-      overrides,
-    }));
-    if (!res) return;
-    if (res.state) applySnapshot(res, 'mutation');
-    toast('学期起止已保存', { type: 'success' });
-  });
+function ruleCard(state, plan, overrides, ctx) {
+  const todayKey = plan.date;
+  const tomorrowKey = dateKey(addDays(new Date(serverNow()), 1));
+  const todayOverride = overrideForDate(state, todayKey);
+  const tomorrowOverride = overrideForDate(state, tomorrowKey);
+  const todayMuted = isMuted(todayOverride);
+  const tomorrowMuted = isMuted(tomorrowOverride);
+  const tomorrowPlan = getDayPlanFor(state, tomorrowKey);
+
+  const rows = [
+    h('div', { class: 'rule-row' },
+      badge('每天响铃', 'ok'),
+      h('span', { text: '包括周末在内的每一天，都会按「作息表」执行。' }),
+    ),
+    h('div', { class: 'rule-row' },
+      icon('clock', 15),
+      h('span', {
+        text: todayMuted
+          ? `今天（${todayKey} ${weekdayLabelOf(todayKey)}）：停铃${todayOverride?.name ? `（${todayOverride.name}）` : ''}，不响铃`
+          : `今天（${todayKey} ${weekdayLabelOf(todayKey)}）：正常响铃，共 ${plan.items.length} 条`,
+      }),
+      todayMuteButton(state, todayKey, todayMuted, overrides),
+    ),
+    h('div', { class: 'rule-row' },
+      icon('timer', 15),
+      h('span', {
+        text: tomorrowMuted
+          ? `明天（${tomorrowKey} ${weekdayLabelOf(tomorrowKey)}）：停铃${tomorrowOverride?.name ? `（${tomorrowOverride.name}）` : ''}，不响铃`
+          : `明天（${tomorrowKey} ${weekdayLabelOf(tomorrowKey)}）：正常响铃，共 ${tomorrowPlan.items.filter((item) => item.enabled).length} 条`,
+      }),
+      todayMuteButton(state, tomorrowKey, tomorrowMuted, overrides, '明天'),
+    ),
+  ];
 
   return card({
-    title: '学期起止',
-    desc: '仅用于展示与导出，不影响打铃判定',
-    iconName: 'school',
-    className: 'term-card',
-    children: [
-      h('div', { class: 'term-row' },
-        formRow({ label: '开学日期', control: startInput }),
-        formRow({ label: '结束日期', control: endInput }),
-        h('div', { class: 'term-actions' }, saveBtn),
-      ),
+    title: '响铃规则',
+    desc: '只有「停铃日」例外',
+    iconName: 'info',
+    className: 'rule-card',
+    actions: [
+      h('button', {
+        class: 'btn btn-ghost btn-sm',
+        type: 'button',
+        onClick: () => ctx.navigate('schedules'),
+      }, '去作息表'),
     ],
+    children: rows,
   });
 }
 
-/* ------------------------------------------------------------------ 月历 */
+/** 今天/明天 一键停铃/恢复 */
+function todayMuteButton(state, key, muted, overrides, prefix = '今天') {
+  const btn = h('button', {
+    class: 'btn btn-ghost btn-sm',
+    type: 'button',
+  }, icon(muted ? 'bell' : 'mute', 15), muted ? '恢复响铃' : '停铃');
+  btn.addEventListener('click', async () => {
+    const next = muted ? withoutDate(overrides, key) : withMute(overrides, key, '');
+    await putOverrides(next, `${prefix}已${muted ? '恢复响铃' : '停铃'}`, btn);
+  });
+  return btn;
+}
+
+/* ---------------------------------------------------------------- 月历 */
 
 function monthCard(state, overrides, ctx) {
   const { year, month } = view;
@@ -152,7 +200,7 @@ function monthCard(state, overrides, ctx) {
   }
 
   const todayKey = dateKey(new Date(serverNow()));
-  const overrideMap = new Map(overrides.map((item) => [item.date, item]));
+  const overrideMap = new Map((overrides || []).filter((o) => o && o.date).map((item) => [item.date, item]));
 
   const nav = h('div', { class: 'month-nav' },
     h('button', {
@@ -178,308 +226,158 @@ function monthCard(state, overrides, ctx) {
     }, icon('chevronRight', 18)),
   );
 
-  const weekHead = h('div', { class: 'cal-weekdays' }, WEEKDAY_CN.map((label, index) => h('span', {
-    class: `cal-weekday ${index >= 5 ? 'is-weekend' : ''}`,
+  const weekHead = h('div', { class: 'cal-weekdays' }, WEEKDAY_CN.map((label) => h('span', {
+    class: 'cal-weekday',
     text: label.replace('周', ''),
   })));
 
   const grid = h('div', { class: 'cal-grid' }, cells.map(({ date, other }) => {
     const key = dateKey(date);
     const override = overrideMap.get(key);
-    const dow = isoWeekday(date);
+    const muted = isMuted(override);
     const isToday = key === todayKey;
-    const cell = h('button', {
+    return h('button', {
       type: 'button',
       class: [
         'cal-cell',
         other ? 'is-other' : '',
         isToday ? 'is-today' : '',
-        dow >= 6 ? 'is-weekend' : '',
-        override ? `has-override kind-${override.kind}` : '',
+        muted ? 'has-override kind-holiday' : '',
       ].filter(Boolean).join(' '),
-      'aria-label': `${key} ${override ? OVERRIDE_KIND_LABEL[override.kind] || '' : ''}`,
+      'aria-label': `${key} ${muted ? '停铃日' : '正常响铃'}`,
       onClick: () => openDayEditor(key, ctx),
     },
     h('span', { class: 'cal-day', text: String(date.getDate()) }),
-    override
-      ? h('span', { class: `cal-mark mark-${override.kind}` }, h('span', { text: OVERRIDE_KIND_LABEL[override.kind] || '调整' }))
+    muted
+      ? h('span', { class: 'cal-mark mark-holiday' }, h('span', { text: '停铃' }))
       : null,
-    override && override.extra && override.extra.length
-      ? h('span', { class: 'cal-extra-dot', title: `额外铃声 ${override.extra.length} 条` })
-      : null,
-    override?.name ? h('span', { class: 'cal-name', text: override.name }) : null,
+    muted && override?.name ? h('span', { class: 'cal-name', text: override.name }) : null,
     );
-    return cell;
   }));
 
   return card({
-    title: '教学日历',
-    desc: `已设置 ${overrides.length} 个调整日`,
+    title: '停铃日历',
+    desc: '点某一天 → 设为停铃日或恢复响铃',
     iconName: 'calendar',
     className: 'calendar-card',
     actions: [
       h('div', { class: 'cal-legend' },
-        h('span', { class: 'legend-item' }, h('span', { class: 'legend-dot kind-holiday' }), '假日'),
-        h('span', { class: 'legend-item' }, h('span', { class: 'legend-dot kind-workday' }), '调休上班'),
-        h('span', { class: 'legend-item' }, h('span', { class: 'legend-dot kind-custom' }), '自定义'),
+        h('span', { class: 'legend-item' }, h('span', { class: 'legend-dot kind-holiday' }), '停铃日'),
       ),
     ],
     children: [nav, weekHead, grid],
   });
 }
 
-/* ------------------------------------------------------------- 今日生效说明 */
+/* ------------------------------------------------------------- 停铃日列表 */
 
-function todayRuleCard(state, runtime, plan) {
-  const dayTypeLabel = {
-    school: '正常上课日',
-    weekend: '周末休息',
-    holiday: '节假日',
-    workday: '调休工作日',
-    custom: '自定义调整',
-  }[plan.dayType] || '正常上课日';
+function stopDaysCard(state, overrides, ctx) {
+  const todayKey = dateKey(new Date(serverNow()));
+  const list = (overrides || [])
+    .filter((item) => item && item.date && isMuted(item))
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
 
-  const override = plan.override || overrideForDate(state, plan.date);
-  const rows = [
-    h('div', { class: 'rule-row' }, icon('calendar', 15), h('span', { text: `今天（${plan.date}）按「${dayTypeLabel}」执行` })),
-  ];
-  if (override) {
-    rows.push(h('div', { class: 'rule-row' }, icon('info', 15), h('span', { text: `调整说明：${override.name || OVERRIDE_KIND_LABEL[override.kind]}` })));
-    if (override.skip && override.skip.length) {
-      rows.push(h('div', { class: 'rule-row' }, icon('mute', 15), h('span', { text: `跳过 ${override.skip.length} 条常规日程` })));
-    }
-    if (override.extra && override.extra.length) {
-      rows.push(h('div', { class: 'rule-row' }, icon('bell', 15), h('span', { text: `附加 ${override.extra.length} 条临时铃声` })));
-    }
-  }
-  if (plan.notes && plan.notes.length) {
-    rows.push(h('div', { class: 'rule-row' }, icon('info', 15), h('span', { text: plan.notes.join('；') })));
-  }
-  rows.push(h('div', { class: 'rule-row' }, icon('schedule', 15), h('span', { text: `今日共 ${plan.items.length} 条打铃安排` })));
+  const rows = list.map((item) => {
+    const past = item.date < todayKey;
+    const row = h('div', { class: 'stop-day-row' },
+      h('span', { class: 'stop-day-date', text: item.date }),
+      h('span', { class: 'stop-day-week', text: weekdayLabelOf(item.date) }),
+      h('span', { class: 'stop-day-name', text: item.name || '停铃' }),
+      past ? badge('已过去', 'neutral') : (item.date === todayKey ? badge('今天', 'warn') : null),
+      h('span', { class: 'toolbar-spacer' }),
+      h('button', {
+        class: 'btn btn-ghost btn-sm',
+        type: 'button',
+        onClick: async () => {
+          const ok = await putOverrides(withoutDate(overrides, item.date), `${item.date} 已恢复响铃`);
+          if (ok) ctx.rerender();
+        },
+      }, icon('bell', 15), '恢复响铃'),
+    );
+    return row;
+  });
 
   return card({
-    title: '今日生效规则',
-    iconName: 'info',
-    className: 'rule-card',
-    children: rows,
+    title: '停铃日',
+    desc: list.length ? `共 ${list.length} 天不响铃` : '还没有停铃日：每天都会响铃',
+    iconName: 'mute',
+    className: 'stop-days-card',
+    children: list.length
+      ? [h('div', { class: 'stop-day-list' }, rows)]
+      : [emptyState({
+        iconName: 'bell',
+        title: '每天都响铃',
+        desc: '遇到节假日时，点日历上的日期设为「停铃日」即可；也可以直接在上方点「明天停铃」。',
+        compact: true,
+      })],
   });
 }
 
-/* ---------------------------------------------------------------- 覆盖编辑 */
+/* ---------------------------------------------------------------- 日期编辑 */
 
 function openDayEditor(key, ctx) {
   const state = getState();
   if (!state) return;
-  const date = parseDateKey(key);
   const existing = overrideForDate(state, key);
-  const schedules = (state.schedules || []).slice().sort((a, b) => String(a.time).localeCompare(String(b.time)));
-
-  const kindState = { kind: existing ? existing.kind : 'none' };
-  const kindPicker = h('div', { class: 'kind-picker', role: 'group', 'aria-label': '选择调整类型' },
-    [
-      { value: 'none', label: '不调整' },
-      { value: 'holiday', label: '假日' },
-      { value: 'workday', label: '调休上班' },
-      { value: 'custom', label: '自定义' },
-    ].map((option) => {
-      const btn = h('button', {
-        type: 'button',
-        class: `kind-chip ${kindState.kind === option.value ? 'is-active' : ''}`,
-        'aria-pressed': kindState.kind === option.value ? 'true' : 'false',
-        onClick: () => {
-          kindState.kind = option.value;
-          kindPicker.querySelectorAll('.kind-chip').forEach((el) => {
-            const active = el.dataset.kind === option.value;
-            el.classList.toggle('is-active', active);
-            el.setAttribute('aria-pressed', active ? 'true' : 'false');
-          });
-          skipSection.hidden = option.value === 'none' || option.value === 'holiday';
-          extraSection.hidden = option.value === 'none';
-          nameInput.disabled = option.value === 'none';
-        },
-      }, option.label);
-      btn.dataset.kind = option.value;
-      return btn;
-    }),
-  );
-
+  const initiallyMuted = isMuted(existing);
   const nameInput = h('input', {
     class: 'input',
     type: 'text',
     maxlength: '30',
-    placeholder: '例如：国庆节、学校运动会',
+    placeholder: '例如：国庆节、校运会（可不填）',
     value: existing?.name || '',
-    disabled: kindState.kind === 'none' ? '' : null,
   });
 
-  // 跳过日程
-  const skipSet = new Set(existing?.skip || []);
-  const skipSection = h('div', { class: 'form-section' },
-    h('div', { class: 'form-section-title', text: '跳过以下日程（可选）' }),
-    h('p', { class: 'muted small', text: '仅对「自定义」类型有效；「假日」会自动跳过全部常规日程。' }),
-    schedules.length
-      ? h('div', { class: 'skip-list' }, schedules.map((schedule) => h('label', { class: 'skip-item' },
-        h('input', { type: 'checkbox', class: 'checkbox', value: schedule.id, checked: skipSet.has(schedule.id) ? '' : null }),
-        h('span', { class: 'skip-time', text: schedule.time }),
-        h('span', { class: 'skip-name', text: schedule.name }),
-        badge(bellLabel(state, schedule.bellId), 'info'),
-      )))
-      : h('p', { class: 'muted small', text: '暂无可跳过的日程' }),
-  );
-
-  // 额外铃声
-  const extraList = h('div', { class: 'extra-list' });
-  function addExtraRow(extra = {}) {
-    const timeInput = h('input', { class: 'input', type: 'time', value: extra.time || '08:00' });
-    const bellSelect = selectControl(
-      (state.bells || []).map((bell) => ({ value: bell.id, label: bell.name })),
-      extra.bellId || (state.bells || [])[0]?.id || '',
-      {},
-    );
-    const nameField = h('input', {
-      class: 'input',
-      type: 'text',
-      maxlength: '30',
-      placeholder: '铃声名称（如：集合）',
-      value: extra.name || '',
-    });
-    const volumeField = h('input', {
-      class: 'input',
-      type: 'number',
-      min: '0',
-      max: '100',
-      placeholder: '默认',
-      value: extra.volume === null || extra.volume === undefined ? '' : String(extra.volume),
-    });
-    const row = h('div', { class: 'extra-row' },
-      timeInput, bellSelect, nameField, volumeField,
-      h('button', {
-        class: 'icon-btn danger',
-        type: 'button',
-        'aria-label': '删除此条额外铃声',
-        onClick: () => row.remove(),
-      }, icon('trash', 15)),
-    );
-    row.dataset.extra = '1';
-    extraList.appendChild(row);
+  const choice = { muted: initiallyMuted };
+  const normalChip = h('button', {
+    type: 'button',
+    class: `kind-chip ${choice.muted ? '' : 'is-active'}`,
+    'aria-pressed': choice.muted ? 'false' : 'true',
+  }, '正常响铃');
+  const muteChip = h('button', {
+    type: 'button',
+    class: `kind-chip ${choice.muted ? 'is-active' : ''}`,
+    'aria-pressed': choice.muted ? 'true' : 'false',
+  }, '停铃');
+  function select(muted) {
+    choice.muted = muted;
+    normalChip.classList.toggle('is-active', !muted);
+    normalChip.setAttribute('aria-pressed', muted ? 'false' : 'true');
+    muteChip.classList.toggle('is-active', muted);
+    muteChip.setAttribute('aria-pressed', muted ? 'true' : 'false');
+    nameInput.disabled = !muted;
   }
-  (existing?.extra || []).forEach(addExtraRow);
-
-  const extraSection = h('div', { class: 'form-section' },
-    h('div', { class: 'form-section-head' },
-      h('div', { class: 'form-section-title', text: '额外铃声（可选）' }),
-      (() => {
-        const addBtn = h('button', { class: 'btn btn-ghost btn-sm', type: 'button' }, icon('plus', 15), '添加铃声');
-        addBtn.addEventListener('click', () => addExtraRow());
-        return addBtn;
-      })(),
-    ),
-    h('p', { class: 'muted small', text: '额外铃声在「假日 / 自定义」当天也会照常执行。' }),
-    extraList,
-    !(existing?.extra && existing.extra.length) ? h('p', { class: 'muted small', text: '还没有额外铃声' }) : null,
-  );
-
-  if (kindState.kind === 'none' || kindState.kind === 'holiday') skipSection.hidden = true;
-  if (kindState.kind === 'none') extraSection.hidden = true;
+  normalChip.addEventListener('click', () => select(false));
+  muteChip.addEventListener('click', () => select(true));
+  nameInput.disabled = !choice.muted;
 
   const content = h('div', { class: 'form-grid' },
-    h('p', { class: 'muted small', text: `${fmtDateCN(date)} · 调整会同时影响当天全部中控台` }),
-    formRow({ label: '调整类型', control: kindPicker, required: true }),
-    formRow({ label: '调整名称', control: nameInput }),
-    skipSection,
-    extraSection,
+    h('p', { class: 'muted small', text: `${fmtDateCN(parseDateKey(key) || new Date())} · 修改后立刻对所有中控台生效` }),
+    formRow({ label: '这一天', control: h('div', { class: 'kind-picker', role: 'group' }, normalChip, muteChip) }),
+    formRow({ label: '名称（可选）', control: nameInput, hint: '只是为了方便自己记，例如「国庆节」。' }),
   );
 
   const cancelBtn = h('button', { class: 'btn btn-ghost', type: 'button' }, '取消');
-  const saveBtn = h('button', { class: 'btn btn-primary', type: 'button' }, icon('check', 16), '保存调整');
-  const deleteBtn = existing
-    ? h('button', { class: 'btn btn-danger', type: 'button' }, icon('trash', 15), '删除调整')
-    : null;
-  const footer = h('div', { class: 'modal-actions' },
-    deleteBtn,
-    h('span', { class: 'toolbar-spacer' }),
-    cancelBtn,
-    saveBtn,
-  );
+  const saveBtn = h('button', { class: 'btn btn-primary', type: 'button' }, icon('check', 16), '保存');
 
   const modal = openModal({
-    title: existing ? '编辑日期调整' : '添加日期调整',
+    title: existing ? '编辑这一天' : '设置这一天',
     subtitle: key,
     content,
-    footer,
-    size: 'lg',
+    footer: h('div', { class: 'modal-actions' }, cancelBtn, h('span', { class: 'toolbar-spacer' }), saveBtn),
+    size: 'sm',
   });
   cancelBtn.addEventListener('click', () => modal.close());
 
-  async function saveOverride(nextOverrides) {
-    setBusy(saveBtn, true);
-    try {
-      const res = await api.putCalendar({
-        termStart: state.calendar?.termStart || '',
-        termEnd: state.calendar?.termEnd || '',
-        overrides: nextOverrides,
-      });
-      if (res && res.state) applySnapshot(res, 'mutation');
-      toast('日历调整已保存', { type: 'success' });
-      modal.close();
-    } catch (error) {
-      toastError(error);
-    } finally {
-      setBusy(saveBtn, false);
-    }
-  }
-
-  function buildOverridesWithoutThisDate() {
-    return (state.calendar?.overrides || []).filter((item) => item.date !== key).map((item) => ({ ...item }));
-  }
-
   saveBtn.addEventListener('click', async () => {
-    const kind = kindState.kind;
-    if (kind === 'none') {
-      await saveOverride(buildOverridesWithoutThisDate());
-      return;
+    const overrides = state.calendar?.overrides || [];
+    const next = choice.muted
+      ? withMute(overrides, key, nameInput.value.trim())
+      : withoutDate(overrides, key);
+    const ok = await putOverrides(next, choice.muted ? '已设为停铃日' : '已恢复响铃', saveBtn);
+    if (ok) {
+      modal.close();
+      ctx.rerender();
     }
-    const skip = skipSection.hidden
-      ? []
-      : [...skipSection.querySelectorAll('input[type="checkbox"]:checked')].map((input) => input.value);
-    const extra = [...extraList.querySelectorAll('.extra-row')].map((row) => {
-      const [timeInput, bellSelect, nameField, volumeField] = row.querySelectorAll('input, select');
-      const volumeRaw = volumeField.value.trim();
-      return {
-        time: timeInput.value,
-        bellId: bellSelect.value,
-        name: nameField.value.trim() || bellLabel(state, bellSelect.value),
-        volume: volumeRaw === '' ? null : Number(volumeRaw),
-        targets: ['all'],
-      };
-    }).filter((item) => item.time && item.bellId);
-    if (kind === 'custom' && extra.length === 0 && skip.length === 0) {
-      toast('自定义调整至少要「跳过日程」或「添加额外铃声」', { type: 'warn' });
-      return;
-    }
-    const next = buildOverridesWithoutThisDate();
-    next.push({ date: key, kind, name: nameInput.value.trim(), skip, extra });
-    next.sort((a, b) => String(a.date).localeCompare(String(b.date)));
-    await saveOverride(next);
   });
-
-  if (deleteBtn) {
-    deleteBtn.addEventListener('click', async () => {
-      setBusy(deleteBtn, true);
-      try {
-        const res = await api.putCalendar({
-          termStart: state.calendar?.termStart || '',
-          termEnd: state.calendar?.termEnd || '',
-          overrides: buildOverridesWithoutThisDate(),
-        });
-        if (res && res.state) applySnapshot(res, 'mutation');
-        toast('已删除该日期的调整', { type: 'success' });
-        modal.close();
-      } catch (error) {
-        toastError(error);
-      } finally {
-        setBusy(deleteBtn, false);
-      }
-    });
-  }
 }

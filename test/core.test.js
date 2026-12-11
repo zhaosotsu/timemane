@@ -145,12 +145,20 @@ test('工作日执行常规铃声', () => {
   assert.equal(plan.items[2].enabled, false);
 });
 
-test('周末不执行常规铃声', () => {
+test('每天响铃：周末照常执行（日程勾选了周末）', () => {
   const state = makeState();
+  for (const schedule of state.schedules) schedule.days = [1, 2, 3, 4, 5, 6, 7];
   const plan = buildDayPlan(state, SAT());
-  assert.equal(plan.dayType, 'weekend');
+  assert.equal(plan.dayType, 'school');
+  const names = plan.items.map((i) => i.name);
+  assert.deepEqual(names, ['第一节课', '第一节课下课', '停用日程']);
+});
+
+test('日程按自己的星期执行：只勾工作日时周末不响', () => {
+  const state = makeState(); // 默认 days = 周一至周五
+  const plan = buildDayPlan(state, SAT());
+  assert.equal(plan.dayType, 'school');
   assert.deepEqual(plan.items, []);
-  assert.ok(plan.notes.some((n) => n.includes('周末')));
 });
 
 test('假日覆盖：常规不执行，额外铃声执行', () => {
@@ -172,12 +180,14 @@ test('假日覆盖：常规不执行，额外铃声执行', () => {
   assert.ok(plan.notes.some((n) => n.includes('校庆')));
 });
 
-test('调休上班：周六按工作日执行', () => {
+test('停铃日：当天完全不响铃（日程勾了周末也不响）', () => {
   const state = makeState();
-  state.calendar.overrides = [{ date: '2026-12-12', kind: 'workday', name: '调休上班', skip: [], extra: [] }];
+  for (const schedule of state.schedules) schedule.days = [1, 2, 3, 4, 5, 6, 7];
+  state.calendar.overrides = [{ date: '2026-12-12', kind: 'holiday', name: '校庆停铃', skip: [], extra: [] }];
   const plan = buildDayPlan(state, SAT());
-  assert.equal(plan.dayType, 'school');
-  assert.equal(plan.items.length, 3);
+  assert.equal(plan.dayType, 'holiday');
+  assert.deepEqual(plan.items, []);
+  assert.ok(plan.notes.some((n) => n.includes('校庆停铃')));
 });
 
 test('自定义覆盖：跳过指定日程并追加临时铃声', () => {
@@ -258,9 +268,9 @@ test('下次铃声：跳过当日已触发与已过去，跨天跳过周末', ()
   assert.equal(next.weekdayLabel, '周一');
 });
 
-test('下次铃声：跨周末调休上班可命中', () => {
+test('下次铃声：每天响铃时周六也能命中', () => {
   const state = makeState();
-  state.calendar.overrides = [{ date: '2026-12-12', kind: 'workday', name: '调休', skip: [], extra: [] }];
+  for (const schedule of state.schedules) schedule.days = [1, 2, 3, 4, 5, 6, 7];
   const friday = new Date(2026, 11, 11, 18, 0, 0);
   const next = nextOccurrences(state, friday, 1)[0];
   assert.equal(next.date, '2026-12-12');

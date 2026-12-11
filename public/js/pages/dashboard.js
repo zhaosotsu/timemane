@@ -54,11 +54,12 @@ export const title = '总览';
 const dashState = { bellId: null, target: 'all' };
 
 const DAY_TYPE_LABEL = {
-  school: '上课日',
-  weekend: '周末',
-  holiday: '假日',
-  workday: '调休工作日',
-  custom: '自定义',
+  school: '每天响铃',
+  holiday: '停铃日',
+  // 兼容旧数据里的类型名
+  weekend: '每天响铃',
+  workday: '每天响铃',
+  custom: '每天响铃',
 };
 
 const STATUS_META = {
@@ -169,11 +170,11 @@ function playingBar(state, runtime, ctx) {
 
 function clockCard(state, runtime, now) {
   const plan = getDayPlan(state, runtime);
-  const dayType = DAY_TYPE_LABEL[plan.dayType] || plan.dayType || '上课日';
+  const dayType = DAY_TYPE_LABEL[plan.dayType] || plan.dayType || '每天响铃';
   return h('section', { class: 'card clock-card' },
     h('div', { class: 'clock-top' },
       h('span', { class: 'clock-label' }, icon('clock', 15), '服务器时间'),
-      badge(dayType, plan.dayType === 'holiday' ? 'warn' : plan.dayType === 'weekend' ? 'neutral' : 'info'),
+      badge(dayType, plan.dayType === 'holiday' ? 'warn' : 'info'),
     ),
     h('div', { class: 'clock-time', dataset: { clock: '' }, text: fmtClock(now) }),
     h('div', { class: 'clock-date', dataset: { todayLabel: '' }, text: fmtDateCN(now) }),
@@ -237,7 +238,7 @@ function nextCard(state, runtime, nextItem, plan) {
     h('div', { class: 'card-head' },
       h('div', { class: 'card-titles' },
         h('h3', { class: 'card-title' }, icon('timer', 18), h('span', { text: '下一条铃声' })),
-        h('p', { class: 'card-desc', text: '基于服务器时间与调休日历自动计算' }),
+        h('p', { class: 'card-desc', text: '基于服务器时间与停铃日自动计算' }),
       ),
       h('button', {
         class: 'btn btn-ghost btn-sm',
@@ -482,7 +483,7 @@ function timelineCard(state, runtime, plan, ctx) {
         h('div', { class: 'timeline-name-row' },
           h('span', { class: 'timeline-name', text: item.name }),
           h('span', { class: 'badge badge-info', text: item.bellName }),
-          item.source === 'extra' ? badge('调休附加', 'warn') : null,
+          item.source === 'extra' ? badge('临时铃声', 'warn') : null,
           item.source === 'formal' ? badge('正式铃', 'warn', 'bell') : null,
         ),
         h('div', { class: 'timeline-meta' },
@@ -503,8 +504,8 @@ function timelineCard(state, runtime, plan, ctx) {
     body.push(emptyState({
       iconName: 'calendar',
       title: '今天没有打铃安排',
-      desc: plan.dayType === 'weekend' || plan.dayType === 'holiday'
-        ? '今天为休息日，不执行常规铃声。可在「日历」中设置调休或额外铃声。'
+      desc: plan.dayType === 'holiday'
+        ? '今天是停铃日，不执行铃声。到「日历」里可以恢复成正常响铃。'
         : '请到「作息表」添加日程，或从模板快速生成。',
       actionLabel: '去作息表',
       onAction: () => ctx.navigate('schedules'),

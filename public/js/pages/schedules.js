@@ -87,16 +87,16 @@ const TIMETABLE_DEFAULTS = {
   eveningPeriodMinutes: 50,
   eveningBreakMinutes: 10,
   lightsOut: '22:00',
-  days: [1, 2, 3, 4, 5],
+  days: [1, 2, 3, 4, 5, 6, 7],
 };
 
 /** AI 一句话示例（点击填入输入框） */
 const AI_EXAMPLES = [
+  '改成每天响铃',
+  '明天停铃',
   '所有铃声顺延 5 分钟',
-  '明天放假',
   '课间改成 10 分钟',
   '打开正式铃',
-  '把第三节上课改到 10:10',
 ];
 
 /** AI diff 中日程字段的中文名 */
@@ -475,7 +475,7 @@ export function render(view, ctx) {
   view.append(
     pageHead({
       title: '作息表',
-      desc: '按星期与调休日历自动打铃；支持行内快速调整、批量换铃/设音量、整体平移、按节次生成与 AI 调整',
+      desc: '每天按作息表打铃；支持行内快速调整、批量换铃/设音量、整体平移、按节次生成与 AI 调整',
       actions: [
         h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => openAuditDialog() }, icon('shield', 16), '校验作息表'),
         h('button', { class: 'btn btn-ghost', type: 'button', onClick: () => openTimetableDialog() }, icon('clock', 16), '按节次生成'),
@@ -752,7 +752,7 @@ function openEditor(schedule, ctx) {
   const model = isEdit ? { ...schedule } : {
     name: '',
     time: '08:00',
-    days: [1, 2, 3, 4, 5],
+    days: [1, 2, 3, 4, 5, 6, 7],
     bellId: (state.bells || [])[0]?.id || '',
     type: 'class',
     enabled: true,
@@ -803,8 +803,8 @@ function openEditor(schedule, ctx) {
     }),
   );
   const quickDays = h('div', { class: 'day-quick' },
-    h('button', { type: 'button', class: 'link-btn', onClick: () => setDays(dayPicker, [1, 2, 3, 4, 5]) }, '周一至周五'),
     h('button', { type: 'button', class: 'link-btn', onClick: () => setDays(dayPicker, [1, 2, 3, 4, 5, 6, 7]) }, '每天'),
+    h('button', { type: 'button', class: 'link-btn', onClick: () => setDays(dayPicker, [1, 2, 3, 4, 5]) }, '周一至周五'),
     h('button', { type: 'button', class: 'link-btn', onClick: () => setDays(dayPicker, [6, 7]) }, '周末'),
   );
 
@@ -925,7 +925,7 @@ function openEditor(schedule, ctx) {
       formRow({ label: '打铃时间', control: timeInput, required: true }),
       formRow({ label: '条目类型', control: typeSelect }),
     ),
-    formRow({ label: '执行星期', control: h('div', {}, dayPicker, quickDays), hint: '默认周一至周五；周末需在「日历」中设为调休上班才会执行' }),
+    formRow({ label: '执行星期', control: h('div', {}, dayPicker, quickDays), hint: '默认每天响铃（周一至周日全选）；也可以只勾选需要的星期。' }),
     formRow({
       label: '铃声',
       control: h('div', { class: 'inline-field' }, bellSelect, auditionBtn),
@@ -1317,7 +1317,7 @@ function aiAdjustCard(state, ctx) {
   const textarea = h('textarea', {
     class: 'input ai-textarea',
     rows: '3',
-    placeholder: '例如：所有铃声顺延 5 分钟 / 明天放假 / 课间改成 10 分钟 / 打开正式铃',
+    placeholder: '例如：改成每天响铃 / 明天停铃 / 所有铃声顺延 5 分钟 / 打开正式铃',
     'aria-label': '用一句话描述要调整的内容',
     onInput: (event) => { aiState.instruction = event.target.value; },
   });
@@ -1437,7 +1437,7 @@ function aiResultSection(state, ctx) {
   if (warnings.length) nodes.push(aiBanner('warn', warnings.join('；')));
   if (parse.message && operations.length === 0) nodes.push(aiBanner('info', parse.message));
   if (!operations.length) {
-    nodes.push(h('p', { class: 'muted small', text: '可以换一种说法再试，或到「设置 → AI 调整课表」确认接口配置。' }));
+    nodes.push(h('p', { class: 'muted small', text: '换个说法试试：改成每天响铃 / 明天停铃 / 明天恢复响铃 / 所有铃声顺延 5 分钟。' }));
     return h('div', { class: 'ai-result' }, nodes);
   }
 
@@ -1580,15 +1580,12 @@ function aiUpdatedLine(state, entry) {
 }
 
 function aiCalendarLine(entry) {
-  const kindLabel = OVERRIDE_KIND_LABEL[entry.kind] || entry.kind || '调整';
   if (entry.action === 'remove') {
-    return aiDiffLine('removed', '−', `移除 ${entry.date} 的日历调整`, '');
+    return aiDiffLine('removed', '−', `${entry.date} 恢复响铃`, '');
   }
-  const meta = entry.action === 'update' && entry.before
-    ? `原为 ${OVERRIDE_KIND_LABEL[entry.before.kind] || entry.before.kind || '调整'}`
-    : '';
+  const label = entry.kind === 'holiday' ? '设为停铃日（不响铃）' : (OVERRIDE_KIND_LABEL[entry.kind] || '调整');
   return aiDiffLine(entry.action === 'add' ? 'added' : 'updated', entry.action === 'add' ? '+' : '~',
-    `${entry.date} 标记为${kindLabel}${entry.name ? `（${entry.name}）` : ''}`, meta);
+    `${entry.date} ${label}${entry.name ? `（${entry.name}）` : ''}`, '');
 }
 
 function aiSettingsLine(entry) {
@@ -1761,29 +1758,67 @@ function buildAiPreview(state, operations) {
         diff.added.push(pick(item));
         break;
       }
-      case 'calendar': {
+      case 'setDays': {
+        const days = Array.isArray(operation.days) && operation.days.length
+          ? [...new Set(operation.days)].sort((a, b) => a - b)
+          : [1, 2, 3, 4, 5, 6, 7];
+        for (const id of operation.ids || []) {
+          const schedule = byId.get(id);
+          if (!schedule) continue;
+          const before = pick(schedule);
+          schedule.days = [...days];
+          markUpdated(before, schedule);
+        }
+        break;
+      }
+      case 'muteDay': {
         const existing = overrides.find((item) => item.date === operation.date);
         if (existing) {
           diff.calendar.push({
             action: 'update',
             date: operation.date,
-            kind: operation.kind,
+            kind: 'holiday',
             name: operation.name || '',
             before: { kind: existing.kind, name: existing.name || '' },
           });
-          existing.kind = operation.kind;
+          existing.kind = 'holiday';
           existing.name = operation.name || '';
+          existing.skip = [];
+          existing.extra = [];
         } else {
-          overrides.push({ date: operation.date, kind: operation.kind, name: operation.name || '' });
-          diff.calendar.push({ action: 'add', date: operation.date, kind: operation.kind, name: operation.name || '' });
+          overrides.push({ date: operation.date, kind: 'holiday', name: operation.name || '', skip: [], extra: [] });
+          diff.calendar.push({ action: 'add', date: operation.date, kind: 'holiday', name: operation.name || '' });
         }
         break;
       }
+      case 'unmuteDay':
       case 'calendarRemove': {
         const index = overrides.findIndex((item) => item.date === operation.date);
         if (index >= 0) {
           overrides.splice(index, 1);
           diff.calendar.push({ action: 'remove', date: operation.date });
+        }
+        break;
+      }
+      case 'calendar': {
+        if (operation.kind === 'holiday') {
+          const existing = overrides.find((item) => item.date === operation.date);
+          if (existing) {
+            existing.kind = 'holiday';
+            existing.name = operation.name || '';
+            existing.skip = [];
+            existing.extra = [];
+            diff.calendar.push({ action: 'update', date: operation.date, kind: 'holiday', name: operation.name || '', before: { kind: 'holiday', name: '' } });
+          } else {
+            overrides.push({ date: operation.date, kind: 'holiday', name: operation.name || '', skip: [], extra: [] });
+            diff.calendar.push({ action: 'add', date: operation.date, kind: 'holiday', name: operation.name || '' });
+          }
+        } else {
+          const index = overrides.findIndex((item) => item.date === operation.date);
+          if (index >= 0) {
+            overrides.splice(index, 1);
+            diff.calendar.push({ action: 'remove', date: operation.date });
+          }
         }
         break;
       }

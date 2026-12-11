@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { OPERATIONS_DOC, applyOperations, previewOperations, validateOperations } from './operations.js';
 import { parseLocal } from './local-parser.js';
+import { buildDayPlan } from '../core/scheduler.js';
 
 const AI_TIMEOUT_MS = 25_000;
 const TEST_TIMEOUT_MS = 15_000;
@@ -16,15 +17,17 @@ const DEFAULT_BASE_URL = 'https://api.deepseek.com';
 const DEFAULT_MODEL = 'deepseek-chat';
 
 /** 系统提示词：约束大模型只输出 { summary, operations } */
-export const SYSTEM_PROMPT = `你是校园铃声系统中的「作息表调整助手」。用户会用中文描述想怎样调整作息、课表、放假和铃声。
+export const SYSTEM_PROMPT = `你是校园铃声系统中的「作息表调整助手」。用户会用中文描述想怎样调整作息、课表、停铃日和铃声。
 你必须只输出一个 JSON 对象（不要输出 Markdown 代码块、不要输出任何解释），格式：
 {"summary":"一句话中文概括本次调整","operations":[操作对象...]}
+重要背景：本系统默认「每天响铃」——包括周末在内的所有日期都会按日程执行，没有工作日/周末/假日的自动区分；
+只有被标记为停铃日（muteDay）的日期不响铃。所以用户说「每天响铃」通常只需要用 setDays 把相关日程的 days 设为每天。
 约束：
 - operations 必须使用用户消息中给出的 schema，op 只能是 schema 中列出的类型。
 - 日期全部使用服务器本地时间，格式 YYYY-MM-DD；遇到「今天/明天/下周一」等相对说法，按摘要中的当前日期换算成具体日期。
 - 只能使用摘要中真实出现的日程 id 和铃声 id，绝对不要臆造 id。
 - 拿不准用户意图时，返回空 operations，并在 summary 中说明需要用户补充什么信息。
-- summary 用简体中文，一句话说清改了什么，例如「12 条日程整体顺延 5 分钟」「新增 2 天放假」。`;
+- summary 用简体中文，一句话说清改了什么，例如「12 条日程整体顺延 5 分钟」「2026-10-01 设为停铃日」。`;
 
 /* ------------------------------------------------------------------ */
 /* 小工具                                                              */
@@ -116,6 +119,33 @@ function parseJsonLoose(content) {
 /* 状态摘要（供提示词使用）                                            */
 /* ------------------------------------------------------------------ */
 
+/** 星期数组 → 「每天 / 周一至周五 / 周末 / 周一、周三」 */
+function describeDays(days) {
+  const list = [...new Set(Array.isArray(days) ? days : [])].sort((a, b) => a - b);
+  if (list.length === 0 || list.length === 7) return '每天';
+  if (list.length === 5 && list.every((day, index) => day === index + 1)) return '周一至周五';
+  if (list.length === 2 && list[0] === 6 && list[1] === 7) return '周末';
+  const names = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+  return list.map((day) => names[day - 1] || `周${day}`).join('、');
+}
+
+/** 某天的响铃概况（供提示词使用） */
+function describeDay(state, offset, now) {
+  const day = addDays(now, offset);
+  const label = offset === 0 ? '今天' : offset === 1 ? '明天' : offset === 2 ? '后天' : `+${offset}天`;
+  try {
+    const plan = buildDayPlan(state, day);
+    const count = plan.items.filter((item) => item.enabled).length;
+    const dayName = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][day.getDay()];
+    const status = plan.dayType === 'holiday'
+      ? `停铃日${plan.override?.name ? `（${plan.override.name}）` : ''}，不响铃`
+      : `正常响铃，共 ${count} 条`;
+    return `${label} ${dateKeyOf(day)} ${dayName}：${status}`;
+  } catch {
+    return `${label} ${dateKeyOf(day)}：未知`;
+  }
+}
+
 /**
  * 生成当前状态摘要（日程/铃声/日历/正式铃/作息配置），控制长度。
  * @param {object} state
@@ -126,6 +156,10 @@ export function buildStateSummary(state, now = new Date()) {
   const lines = [];
   const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   lines.push(`当前日期：${dateKeyOf(now)} ${weekdays[now.getDay()]}`);
+  lines.push('响铃规则：默认每天都响铃（含周末），只有停铃日不响铃。');
+  lines.push(describeDay(state, 0, now));
+  lines.push(describeDay(state, 1, now));
+  lines.push(describeDay(state, 2, now));
 
   const settings = isPlainObject(state?.settings) ? state.settings : {};
   const formalBell = isPlainObject(settings.formalBell) ? settings.formalBell : null;
@@ -157,25 +191,25 @@ export function buildStateSummary(state, now = new Date()) {
   }
 
   const schedules = (Array.isArray(state?.schedules) ? state.schedules : []).filter(Boolean);
-  lines.push(`日程（id | 时间 | 名称 | 类型 | 铃声 | 状态）共 ${schedules.length} 条：`);
+  lines.push(`日程（id | 时间 | 名称 | 类型 | 铃声 | 星期 | 状态）共 ${schedules.length} 条：`);
   for (const schedule of schedules.slice(0, 120)) {
     lines.push(
       `${schedule.id} | ${schedule.time} | ${schedule.name} | ${schedule.type} | ${bellName(
         schedule.bellId,
-      )} | ${schedule.enabled === false ? '停用' : '启用'}`,
+      )} | ${describeDays(schedule.days)} | ${schedule.enabled === false ? '停用' : '启用'}`,
     );
   }
   if (schedules.length > 120) lines.push(`…（其余 ${schedules.length - 120} 条已省略）`);
 
   const overrides = Array.isArray(state?.calendar?.overrides) ? state.calendar.overrides : [];
-  const fromKey = dateKeyOf(addDays(now, -30));
-  const recent = overrides
-    .filter((item) => item && typeof item.date === 'string' && item.date >= fromKey)
+  const todayKey = dateKeyOf(now);
+  const upcoming = overrides
+    .filter((item) => item && item.kind === 'holiday' && typeof item.date === 'string' && item.date >= todayKey)
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
     .slice(0, 30);
-  lines.push(`日历覆盖（${fromKey} 起）：${recent.length ? '' : '无'}`);
-  for (const item of recent) {
-    lines.push(`${item.date} | ${item.kind} | ${item.name || ''}`);
+  lines.push(`停铃日（${todayKey} 起）：${upcoming.length ? '' : '无（每天都响铃）'}`);
+  for (const item of upcoming) {
+    lines.push(`${item.date} | ${item.name || '停铃'}`);
   }
   return lines.join('\n');
 }
@@ -363,36 +397,56 @@ export function createAiService({ store, dataDir, fetchImpl = globalThis.fetch, 
       const file = readAiFile();
       const apiKey = typeof file.apiKey === 'string' ? file.apiKey.trim() : '';
       if (!apiKey) throw new Error('未配置 API Key');
-      const response = await requestChat({
-        baseUrl: current.baseUrl,
-        apiKey,
-        model: current.model,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: buildUserPrompt(text) },
-        ],
-        timeoutMs: AI_TIMEOUT_MS,
-        extra: { response_format: { type: 'json_object' } },
-      });
-      const data = await response.json();
-      const content = data?.choices?.[0]?.message?.content;
-      const payload = parseJsonLoose(content);
-      if (!isPlainObject(payload) || !Array.isArray(payload.operations)) {
-        throw new Error('模型返回缺少 operations 数组');
+
+      const messages = [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: buildUserPrompt(text) },
+      ];
+      // 模型偶尔会输出不合法的 operations：把校验错误回灌给它再试一次，仍失败才回退本地规则
+      let lastError = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const response = await requestChat({
+          baseUrl: current.baseUrl,
+          apiKey,
+          model: current.model,
+          messages,
+          timeoutMs: AI_TIMEOUT_MS,
+          extra: { response_format: { type: 'json_object' } },
+        });
+        const data = await response.json();
+        const content = data?.choices?.[0]?.message?.content;
+        try {
+          const payload = parseJsonLoose(content);
+          if (!isPlainObject(payload) || !Array.isArray(payload.operations)) {
+            throw new Error('模型返回缺少 operations 数组');
+          }
+          const operations = payload.operations.filter((operation) => isPlainObject(operation));
+          if (operations.length !== payload.operations.length) {
+            throw new Error('模型返回的 operations 含非法项');
+          }
+          const check = validateOperations(store.state, operations);
+          if (!check.ok) throw new Error(check.errors.join('；'));
+          const summary = typeof payload.summary === 'string' ? payload.summary.trim() : '';
+          logInfo(
+            `[AI] parse 来源=llm 耗时=${Date.now() - startedAt}ms 操作数=${operations.length} 尝试=${attempt + 1}`,
+          );
+          return { source: 'llm', ok: true, summary, operations, warnings: [] };
+        } catch (error) {
+          lastError = error;
+          logWarn(`[AI] 第 ${attempt + 1} 次模型输出未通过校验：${error?.message || error}`);
+          if (attempt === 0) {
+            messages.push({
+              role: 'assistant',
+              content: typeof content === 'string' ? content.slice(0, 2000) : '',
+            });
+            messages.push({
+              role: 'user',
+              content: `上一次输出没有通过校验：${error?.message || error}。请严格按 schema 重新输出 JSON，只输出 JSON 对象。`,
+            });
+          }
+        }
       }
-      const operations = payload.operations.filter(
-        (operation) => isPlainObject(operation),
-      );
-      if (operations.length !== payload.operations.length) {
-        throw new Error('模型返回的 operations 含非法项');
-      }
-      const check = validateOperations(store.state, operations);
-      if (!check.ok) throw new Error(check.errors.join('；'));
-      const summary = typeof payload.summary === 'string' ? payload.summary.trim() : '';
-      logInfo(
-        `[AI] parse 来源=llm 耗时=${Date.now() - startedAt}ms 操作数=${operations.length}`,
-      );
-      return { source: 'llm', ok: true, summary, operations, warnings: [] };
+      throw lastError || new Error('模型返回不可用');
     } catch (error) {
       const reason = describeAiError(error?.message || String(error));
       logWarn(
