@@ -223,12 +223,20 @@
     .cam-preview {
       position: relative;
       width: 100%;
-      aspect-ratio: 16 / 9;
+      aspect-ratio: 4 / 5;
       border-radius: 16px;
       overflow: hidden;
       border: 1px solid var(--line-strong);
       background: #04070d;
       box-shadow: var(--shadow-lg);
+      cursor: zoom-in;
+      touch-action: manipulation;
+    }
+    @media (min-width: 560px) {
+      .cam-preview { aspect-ratio: 16 / 9; }
+    }
+    @media (orientation: landscape) {
+      .cam-preview { aspect-ratio: 16 / 9; max-height: 62vh; }
     }
     .cam-preview video {
       position: absolute;
@@ -237,6 +245,44 @@
       height: 100%;
       object-fit: cover;
       background: #04070d;
+    }
+    /* 浏览器全屏 API */
+    .cam-preview:fullscreen {
+      aspect-ratio: auto;
+      width: 100vw;
+      height: 100vh;
+      border-radius: 0;
+      border: 0;
+      cursor: zoom-out;
+    }
+    .cam-preview:fullscreen video {
+      object-fit: contain;
+    }
+    /* 不支持全屏 API 的浏览器（如 iPhone Safari）用页面内全屏兜底 */
+    body.cam-preview-full { overflow: hidden; }
+    body.cam-preview-full .cam-preview {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      width: 100vw;
+      height: 100vh;
+      max-height: none;
+      aspect-ratio: auto;
+      border-radius: 0;
+      border: 0;
+      cursor: zoom-out;
+      background: #000;
+    }
+    body.cam-preview-full .cam-preview video { object-fit: contain; }
+    body.cam-preview-full .cam-fs-pill,
+    .cam-preview:fullscreen .cam-fs-pill { display: none; }
+    .cam-fs-pill {
+      left: 50%;
+      bottom: 10px;
+      transform: translateX(-50%);
+      color: rgba(232, 241, 251, 0.82);
+      font-weight: 500;
+      pointer-events: none;
     }
     .cam-placeholder {
       position: absolute;
@@ -702,6 +748,7 @@
       </div>
       <div class="cam-badge cam-clock" id="clock" hidden>00:00</div>
       <div class="cam-badge cam-stat-pill" id="stat-pill" hidden><span id="stat-text">已发送 0 片</span></div>
+      <div class="cam-badge cam-fs-pill" id="fs-pill">点击预览全屏</div>
     </div>
 
     <p class="cam-hint-line" id="viewer-warn" hidden>没有电脑接收端在线，直播不会出画/出声（仍可继续直播）</p>

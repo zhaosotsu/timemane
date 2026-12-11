@@ -12,6 +12,9 @@ import path from 'node:path';
 
 import { createServer } from '../src/server.js';
 
+// 测试里不要触发「恢复/最小化接收端窗口」的 Windows 脚本（避免影响本机真实接收端窗口）
+process.env.TIMEMANE_NO_WINDOW_HELPER = '1';
+
 let instance = null;
 let dataDir = '';
 let baseUrl = '';

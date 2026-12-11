@@ -20,6 +20,12 @@ const FLUSH_TIMEOUT_MS = 3000;
 const POLL_INTERVAL_MS = 5000;
 const DEFAULT_HTTPS_PORT = 8443;
 const AUDIO_BITRATE = 48000;
+// 直播中没有电脑接收端时：先提示，超过宽限期自动停止，避免手机白录、白耗流量
+const NO_VIEWER_STOP_MS = 15000;
+// 与服务器断开连接（自动重连不上）超过宽限期也自动停止
+const DISCONNECT_STOP_MS = 15000;
+// 旋转屏幕后重新采集的防抖时间
+const ORIENTATION_DEBOUNCE_MS = 600;
 const AUTH_MESSAGE = '还没有登录中控台。请先打开 /#/talk 用 PIN 登录一次，再回到本页开始直播。';
 const MIME_CANDIDATES = ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm'];
 const QUALITY_ORDER = ['360p', '480p', '720p'];
@@ -76,6 +82,7 @@ const els = {
   audioToggle: document.getElementById('audio-toggle'),
   ctlNote: document.getElementById('ctl-note'),
   qualityButtons: Array.from(document.querySelectorAll('.cam-quality-btn')),
+  fsPill: document.getElementById('fs-pill'),
   toast: document.getElementById('toast'),
 };
 
@@ -108,6 +115,14 @@ const state = {
   pollTimer: 0,
   toastTimer: 0,
   wakeLock: null,
+  // 同步/看门狗
+  restarting: false,
+  noViewerSince: 0,
+  disconnectedSince: 0,
+  watchdogTimer: 0,
+  orientationTimer: 0,
+  noViewerStopMs: NO_VIEWER_STOP_MS,
+  disconnectStopMs: DISCONNECT_STOP_MS,
 };
 
 /* ------------------------------------------------------------------ 小工具 */
@@ -286,12 +301,71 @@ function paintPreview() {
 function paintViewers() {
   els.viewersText.textContent = `观看端 ${state.viewers}`;
   els.viewersPill.hidden = !state.live && state.viewers === 0;
-  els.viewerWarn.hidden = !(state.live && state.viewers === 0);
+  if (state.live && state.viewers === 0) {
+    const waited = state.noViewerSince ? Date.now() - state.noViewerSince : 0;
+    const left = Math.max(0, Math.ceil((state.noViewerStopMs - waited) / 1000));
+    els.viewerWarn.hidden = false;
+    els.viewerWarn.textContent = `电脑接收端不在线：约 ${left} 秒后自动停止直播（接收端重新连上会继续）`;
+  } else if (state.live && !state.connected) {
+    els.viewerWarn.hidden = false;
+    els.viewerWarn.textContent = '与服务器的连接中断，正在自动重连…';
+  } else {
+    els.viewerWarn.hidden = true;
+  }
+}
+
+/** 看门狗：负责「电脑端断了手机还在传」的同步问题 */
+function startWatchdog() {
+  if (state.watchdogTimer) return;
+  state.noViewerSince = 0;
+  state.disconnectedSince = 0;
+  state.watchdogTimer = setInterval(tickWatchdog, 1000);
+}
+
+function stopWatchdog() {
+  if (state.watchdogTimer) {
+    clearInterval(state.watchdogTimer);
+    state.watchdogTimer = 0;
+  }
+  state.noViewerSince = 0;
+  state.disconnectedSince = 0;
+}
+
+function tickWatchdog() {
+  if (!state.live || state.restarting || state.stopping) {
+    state.noViewerSince = 0;
+    state.disconnectedSince = 0;
+    return;
+  }
+  const now = Date.now();
+  if (state.connected) {
+    state.disconnectedSince = 0;
+  } else if (!state.disconnectedSince) {
+    state.disconnectedSince = now;
+  }
+  if (state.viewers > 0) {
+    state.noViewerSince = 0;
+  } else if (!state.noViewerSince) {
+    state.noViewerSince = now;
+  }
+  paintViewers();
+  if (state.disconnectedSince && now - state.disconnectedSince >= state.disconnectStopMs) {
+    setError('与服务器的连接中断太久，直播已自动停止，请检查网络后重试');
+    toast('与服务器断开太久，直播已自动停止', { type: 'error', timeout: 6000 });
+    stopLive({ silent: true, immediate: true });
+    return;
+  }
+  if (state.noViewerSince && now - state.noViewerSince >= state.noViewerStopMs) {
+    setError('电脑接收端已离线，直播已自动停止。请确认电脑接收端在运行后重试');
+    toast('电脑接收端离线，直播已自动停止', { type: 'error', timeout: 6000 });
+    stopLive({ silent: true, immediate: true });
+  }
 }
 
 function paintControls() {
   const live = state.live;
   els.flipLabel.textContent = state.facing === 'user' ? '前置摄像头' : '后置摄像头';
+  els.flipBtn.disabled = state.starting && !state.live;
   els.audioToggle.disabled = live;
   els.audioSwitch.classList.toggle('is-disabled', live);
   for (const btn of els.qualityButtons) {
@@ -301,7 +375,7 @@ function paintControls() {
     btn.setAttribute('aria-checked', active ? 'true' : 'false');
   }
   els.ctlNote.textContent = live
-    ? '直播中不能修改画质和声音；切换摄像头请先停止直播。'
+    ? '直播中可以直接切换前后摄像头（会短暂断开约 1 秒）；画质和声音需停止直播后修改。'
     : '画质越高越清晰，也更占网络带宽。声音默认开启；切换/画质会在开始直播时生效。';
 }
 
@@ -438,6 +512,156 @@ function stopStream() {
   } catch {
     /* 忽略 */
   }
+}
+
+/**
+ * 直播中热切换采集（切换前后摄像头、旋转屏幕适配）：
+ * 停旧录制 → 通知服务端结束旧会话 → 重新采集 → 重新发 start 并开始录制。
+ * 接收端会自动按新会话重建画面；中间会有约 1 秒黑屏。
+ */
+async function restartCapture({ reason = '', facing = null } = {}) {
+  if (!state.live || state.restarting || state.stopping) return false;
+  state.restarting = true;
+  const previousFacing = state.facing;
+  if (facing) state.facing = facing;
+  const seq = state.startSeq + 1;
+  state.startSeq = seq;
+  paint();
+  try {
+    // 1. 停旧录制，尽量把最后一片发出去
+    const oldRecorder = state.recorder;
+    state.recorder = null;
+    if (oldRecorder && oldRecorder.state !== 'inactive') {
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        oldRecorder.addEventListener('stop', finish, { once: true });
+        oldRecorder.addEventListener('error', finish, { once: true });
+        setTimeout(finish, 1400);
+        try {
+          oldRecorder.stop();
+        } catch {
+          finish();
+        }
+      });
+    }
+    await Promise.race([state.sendChain, delay(1400)]);
+
+    // 2. 通知服务端结束旧直播会话（接收端先收画面，随后按新会话重建）
+    try {
+      if (state.socket?.connected) state.socket.send({ type: 'stop' });
+    } catch {
+      /* 忽略 */
+    }
+    await delay(120);
+
+    // 3. 停旧轨道后重新采集（部分手机同时开两个摄像头会报占用）
+    stopStream();
+    let stream = null;
+    try {
+      stream = await acquireStream();
+    } catch (error) {
+      if (facing) {
+        // 切摄像头失败：回退到原来的摄像头再试一次，尽量不中断直播
+        state.facing = previousFacing;
+        try {
+          stream = await acquireStream();
+        } catch {
+          stream = null;
+        }
+      }
+      if (!stream) throw error;
+      toast('切换摄像头失败，已继续使用原来的摄像头', { type: 'warn', timeout: 4200 });
+    }
+    if (state.startSeq !== seq || !state.live || state.stopping) {
+      for (const track of stream.getTracks()) {
+        try {
+          track.stop();
+        } catch {
+          /* 忽略 */
+        }
+      }
+      return false;
+    }
+    state.stream = stream;
+    watchStream(stream);
+    attachPreview(stream);
+    const recorder = createRecorder(stream);
+    state.recorder = recorder;
+    state.sendChain = Promise.resolve();
+    if (!sendStartMessage()) throw new LiveError('直播连接已断开，无法恢复直播');
+    recorder.start(RECORDER_SLICE_MS);
+    setError('');
+    if (reason) toast(reason, { type: 'success', timeout: 2200 });
+    return true;
+  } catch (error) {
+    const message = cameraErrorMessage(error);
+    setError(message);
+    toast(message, { type: 'error', timeout: 6000 });
+    stopLive({ silent: true, immediate: true });
+    return false;
+  } finally {
+    state.restarting = false;
+    paint();
+  }
+}
+
+/** 切换前后摄像头：未开播时只记住选择；直播中直接热切换 */
+async function flipCamera() {
+  if (state.starting) return false;
+  const next = state.facing === 'user' ? 'environment' : 'user';
+  if (!state.live) {
+    state.facing = next;
+    paint();
+    toast(
+      state.facing === 'user' ? '已选择前置摄像头，开始直播后生效' : '已选择后置摄像头，开始直播后生效',
+      { type: 'info', timeout: 2200 },
+    );
+    return true;
+  }
+  return restartCapture({ facing: next, reason: `已切换到${next === 'user' ? '前置' : '后置'}摄像头` });
+}
+
+/** 手机旋转后：P 页布局由 CSS 自适应，正在直播时重新采集一次，让编码方向跟上屏幕 */
+function scheduleOrientationAdapt() {
+  if (state.orientationTimer) clearTimeout(state.orientationTimer);
+  state.orientationTimer = setTimeout(() => {
+    state.orientationTimer = 0;
+    if (!state.live || state.restarting || state.stopping) return;
+    if (document.visibilityState !== 'visible') return;
+    restartCapture({ reason: '已适配屏幕方向' });
+  }, ORIENTATION_DEBOUNCE_MS);
+}
+
+/** 点击预览：进入/退出全屏（不支持全屏 API 的浏览器用页面内全屏兜底） */
+async function togglePreviewFullscreen() {
+  const preview = els.preview;
+  if (document.fullscreenElement) {
+    try {
+      await document.exitFullscreen();
+    } catch {
+      /* 忽略 */
+    }
+    return;
+  }
+  if (document.body.classList.contains('cam-preview-full')) {
+    document.body.classList.remove('cam-preview-full');
+    return;
+  }
+  if (preview?.requestFullscreen) {
+    try {
+      await preview.requestFullscreen({ navigationUI: 'hide' });
+      return;
+    } catch {
+      /* 走页面内全屏兜底 */
+    }
+  }
+  document.body.classList.add('cam-preview-full');
+  toast('点击预览可退出全屏', { type: 'info', timeout: 2600 });
 }
 
 /** 分片必须串行 arrayBuffer() 后发送，保证 WebM 分片顺序 */
@@ -727,11 +951,15 @@ async function startLive() {
     state.starting = false;
     state.startedAt = Date.now();
     startTimer();
+    startWatchdog();
     paint();
     refreshStatus().catch(() => {});
 
     if (!state.viewers) {
-      toast('直播已开始，但还没有电脑接收端在线，暂时不会出画/出声', { type: 'warn', timeout: 6000 });
+      toast(
+        `直播已开始，但还没有电脑接收端在线：${Math.round(state.noViewerStopMs / 1000)} 秒内仍没有会自动停止直播`,
+        { type: 'warn', timeout: 6500 },
+      );
     } else {
       toast('直播已开始，电脑接收端会自动全屏播放', { type: 'success', timeout: 3000 });
     }
@@ -809,6 +1037,7 @@ async function stopLive({ silent = false, immediate = false } = {}) {
   stopStream();
   state.sendChain = Promise.resolve();
   stopTimer();
+  stopWatchdog();
   state.startedAt = 0;
   releaseWakeLock();
   state.stopping = false;
@@ -847,6 +1076,12 @@ function cleanupAll() {
   state.connected = false;
   stopStream();
   stopTimer();
+  stopWatchdog();
+  if (state.orientationTimer) {
+    clearTimeout(state.orientationTimer);
+    state.orientationTimer = 0;
+  }
+  document.body.classList.remove('cam-preview-full');
   state.startedAt = 0;
   releaseWakeLock();
   if (state.pollTimer) {
@@ -875,16 +1110,7 @@ els.toggle.addEventListener('click', () => {
 });
 
 els.flipBtn.addEventListener('click', () => {
-  if (state.live || state.starting) {
-    toast('直播中不能切换摄像头，请先停止直播', { type: 'warn', timeout: 3000 });
-    return;
-  }
-  state.facing = state.facing === 'user' ? 'environment' : 'user';
-  paint();
-  toast(
-    state.facing === 'user' ? '已选择前置摄像头，开始直播后生效' : '已选择后置摄像头，开始直播后生效',
-    { type: 'info', timeout: 2200 },
-  );
+  flipCamera();
 });
 
 els.audioToggle.addEventListener('change', () => {
@@ -916,6 +1142,19 @@ els.secureCopy.addEventListener('click', async () => {
   toast(ok ? '已复制 HTTPS 地址，用手机浏览器打开即可' : url, { type: ok ? 'success' : 'info', timeout: 4000 });
 });
 
+// 点击预览进/出全屏（预览太小 / 想看得更清楚时用）
+els.preview?.addEventListener('click', () => {
+  togglePreviewFullscreen();
+});
+
+// 手机旋转：CSS 自适应布局；直播中重新采集一次，让编码画面方向跟上屏幕
+const orientationQuery = window.matchMedia?.('(orientation: landscape)');
+if (orientationQuery?.addEventListener) {
+  orientationQuery.addEventListener('change', scheduleOrientationAdapt);
+} else {
+  window.addEventListener('orientationchange', scheduleOrientationAdapt);
+}
+
 window.addEventListener('pagehide', cleanupAll);
 document.addEventListener('visibilitychange', onVisibilityChange);
 
@@ -929,9 +1168,20 @@ window.__tmCamera = () => ({
   sentBytes: state.sentBytes,
   mime: state.mime,
   error: state.error,
+  facing: state.facing,
+  restarting: state.restarting,
+  quality: state.quality,
+  audio: state.audio,
+  noViewerMs: state.noViewerSince ? Date.now() - state.noViewerSince : 0,
 });
 window.__tmCameraStart = () => startLive();
 window.__tmCameraStop = () => stopLive();
+window.__tmCameraFlip = () => flipCamera();
+// 测试/排错用：缩短「无接收端自动停止」的宽限期
+window.__tmCameraSetGrace = ({ noViewerMs = 0, disconnectMs = 0 } = {}) => {
+  if (Number(noViewerMs) > 0) state.noViewerStopMs = Number(noViewerMs);
+  if (Number(disconnectMs) > 0) state.disconnectStopMs = Number(disconnectMs);
+};
 
 // 默认选中的画质与 HTML 中 aria-checked 保持一致（高清 720p）
 if (!QUALITY_ORDER.includes(state.quality)) state.quality = '720p';

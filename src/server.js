@@ -369,7 +369,7 @@ export async function createServer({
           source: 'manual',
         });
         store.commit({ reason: 'mutation' });
-        if (isLive) toggleReceiverWindow(started ? 'show' : 'hide');
+        if (isLive) scheduleReceiverWindow(started ? 'show' : 'hide');
       } catch {
         /* 记录日志失败不影响喊话 */
       }
@@ -417,9 +417,29 @@ export async function createServer({
    * 摄像头直播开始/结束时唤起或收起「接收端」窗口（仅 Windows）。
    * 接收端由 tools/receiver.ps1 以 kiosk 全屏窗口启动并最小化；
    * 直播开始 → 恢复窗口（全屏）；直播结束 → 重新最小化，桌面恢复。
+   * 收起动作延迟 1.5 秒：手机切换摄像头 / 旋转屏幕时是「stop→start」快速重开，
+   * 避免接收端窗口先缩小再全屏闪一下。
    * 非 Windows、未安装接收端、或测试环境（TIMEMANE_NO_WINDOW_HELPER=1）时静默跳过。
    * @param {'show'|'hide'} action
    */
+  let receiverWindowTimer = null;
+  function scheduleReceiverWindow(action) {
+    if (action === 'show') {
+      if (receiverWindowTimer) {
+        clearTimeout(receiverWindowTimer);
+        receiverWindowTimer = null;
+      }
+      toggleReceiverWindow('show');
+      return;
+    }
+    if (receiverWindowTimer) clearTimeout(receiverWindowTimer);
+    receiverWindowTimer = setTimeout(() => {
+      receiverWindowTimer = null;
+      toggleReceiverWindow('hide');
+    }, 1500);
+    if (typeof receiverWindowTimer.unref === 'function') receiverWindowTimer.unref();
+  }
+
   function toggleReceiverWindow(action) {
     if (process.platform !== 'win32') return;
     if (process.env.TIMEMANE_NO_WINDOW_HELPER === '1') return;
