@@ -16,7 +16,7 @@
 | 普通请求 | 请求头 `X-Token: <token>`；GET 请求也可用查询参数 `?token=<token>` |
 | SSE | 必须用查询参数：`GET /api/events?token=<token>&clientId=<id>` |
 | 登录 | `POST /api/login` 请求体 `{ "pin": "1234" }`，成功返回 `{ token, pinEnabled: true }` |
-| 错误 PIN | `401 { "error": { "code": "BAD_PIN", "message": "PIN 错误" } }`，失败有频率限制（约 5 次/分钟） |
+| 错误 PIN | `401 { "error": { "code": "BAD_PIN", "message": "PIN 错误" } }`；失败按 **IP 限速**：60 秒内最多 5 次失败，连续失败 10 次封禁该 IP 10 分钟（保留全局限速） |
 
 - Token 由服务端用 `data/secret.txt` 中的随机密钥 + PIN 哈希派生，**不是明文 PIN**，可放在 `localStorage`。
 - 客户端拿到的状态里**没有** `settings.pinHash`，只有 `settings.pinEnabled: boolean`。
@@ -121,6 +121,20 @@
 | POST | `/api/ai/undo` | 撤销最近一次 AI 变更 | 需 |
 
 > 说明：`settings.ai.enabled / baseUrl / model` 存在状态里（会进入备份），**API Key 只存 `data/ai.json`**（不进入状态与导出的备份）；未启用、无 Key 或大模型调用失败时，`/api/ai/parse` 自动回退本地规则并返回 `source:"local"`；`/api/ai/apply` 为整体校验，任一操作非法则整体不应用（返回 `errors`）；`/api/ai/undo` 只保留最近一次快照，服务重启后失效。
+
+### 远程访问（Cloudflare Tunnel，可选）
+
+内置 cloudflared 管理，把本机中控台映射为 HTTPS 地址；**必须先启用 PIN**，默认关闭、手动启动、不随服务器自动开启。配置存 `data/tunnel.json`（0600，含 token，不进入 state / 导出备份；接口只返回 `hasToken`）。
+
+| 方法 | 路径 | 用途 | 鉴权 |
+| --- | --- | --- | --- |
+| GET | `/api/tunnel` | 远程访问状态：`{ supported, binaryInstalled, binaryPath, pinRequired, state, running, mode, url, startedAt, lastError, logTail, config:{mode,hostname,hasToken} }`；`state` 为 `idle\|starting\|running\|stopping\|error`；`logTail` 中 token 已打码为 `***` | 需 |
+| PATCH | `/api/tunnel/settings` | `{ mode?, hostname?, token? }`：`mode` 为 `"named"\|"quick"`；`hostname` 仅字母数字点横线（如 `bell.example.com`）；`token` 空字符串=不修改，长度 ≤512；返回 `{ ok:true, ...状态字段 }` | 需 |
+| POST | `/api/tunnel/start` | 启动隧道（固定域名需已保存 hostname+token）；返回状态结构；未启用 PIN → `409 PIN_REQUIRED`；未安装 cloudflared → `409 CLOUDFLARED_MISSING`；缺 token/hostname → `400`；30 秒未就绪 → `504 TUNNEL_START_TIMEOUT` | 需 |
+| POST | `/api/tunnel/stop` | 停止隧道，返回状态结构 | 需 |
+| POST | `/api/tunnel/install` | 下载 cloudflared 到 `data/bin/`，返回 `{ ok, path, bytes }`；平台不支持 → `409 TUNNEL_UNSUPPORTED`；下载失败 → `502 TUNNEL_DOWNLOAD_FAILED` | 需 |
+
+> 说明：cloudflared 优先使用 `data/bin/cloudflared.exe`，其次 `tools/bin/cloudflared.exe`，再其次系统 PATH；回源地址固定为 `http://127.0.0.1:<服务器端口>`（默认 8787）。未启用 PIN 时 start 一律拒绝，且隧道不会随服务器自动启动。用户文档见 [remote-access.md](remote-access.md)。
 
 ### 铃声
 
@@ -258,7 +272,10 @@ curl -X POST "http://127.0.0.1:8787/api/bells/upload?name=school-song.mp3" -H "X
 | 现象 | 可能原因 |
 | --- | --- |
 | `401 UNAUTHORIZED` | 没带 Token / Token 过期（服务器 secret 变了）/ 用了 `?token=` 但拼错 |
-| `401 BAD_PIN` | PIN 错；或 1 分钟内错太多次被限速，等 1 分钟 |
+| `401 BAD_PIN` | PIN 错；或同一 IP 60 秒内失败超过 5 次被限速、连续失败 10 次被封禁 10 分钟，等封禁结束再试 |
+| `409 PIN_REQUIRED` | 未启用 PIN 不能开启远程访问；先到「设置 → 访问安全（PIN）」设置 PIN |
+| `409 CLOUDFLARED_MISSING` | 未安装 cloudflared；先调 `/api/tunnel/install` 或手动放到 `data/bin/` |
+| `504 TUNNEL_START_TIMEOUT` | 30 秒内未连接成功：检查服务器外网、token 是否完整、域名/隧道配置 |
 | `404 NOT_FOUND` | id 不存在、路径拼错、静态文件不存在 |
 | `409 BELL_IN_USE` | 铃声仍被日程引用，先改日程再删 |
 | 上传返回 4xx | 文件超 20 MB / 格式不支持 / `name` 参数缺失（错误码以实际返回为准） |

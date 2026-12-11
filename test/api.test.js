@@ -962,3 +962,76 @@ test('AI 调整：本地规则解析 → 预览 → 应用 → 撤销', async ()
   const badInstruction = await call('POST', '/api/ai/parse', { body: { instruction: '' } });
   assert.equal(badInstruction.status, 400);
 });
+
+/* ------------------------------------------------------------------ */
+/* 远程访问（cloudflared 隧道）                                        */
+/* ------------------------------------------------------------------ */
+
+test('远程访问：状态 / 配置 / PIN 强制 / 未安装 cloudflared', async () => {
+  const status = await call('GET', '/api/tunnel');
+  assert.equal(status.status, 200);
+  assert.equal(status.data.state, 'idle');
+  assert.equal(status.data.running, false);
+  assert.equal(status.data.supported, true);
+  assert.equal(typeof status.data.binaryInstalled, 'boolean');
+  assert.equal(status.data.config.mode, 'named');
+  assert.equal(status.data.config.hasToken, false);
+  assert.equal(status.data.token, undefined);
+  assert.ok(Array.isArray(status.data.logTail));
+
+  // 非法模式 / 域名
+  const badMode = await call('PATCH', '/api/tunnel/settings', { body: { mode: 'bogus' } });
+  assert.equal(badMode.status, 400);
+  assert.equal(badMode.data.error.code, 'INVALID_FIELD');
+  const badHost = await call('PATCH', '/api/tunnel/settings', { body: { hostname: 'not a domain' } });
+  assert.equal(badHost.status, 400);
+  assert.equal(badHost.data.error.code, 'INVALID_FIELD');
+
+  // 保存配置：token 不回显
+  const saved = await call('PATCH', '/api/tunnel/settings', {
+    body: { mode: 'quick', hostname: 'bell.example.com', token: 'demo-token-value' },
+  });
+  assert.equal(saved.status, 200);
+  assert.equal(saved.data.ok, true);
+  assert.equal(saved.data.config.mode, 'quick');
+  assert.equal(saved.data.config.hostname, 'bell.example.com');
+  assert.equal(saved.data.config.hasToken, true);
+  assert.equal(saved.data.token, undefined);
+  assert.equal(JSON.stringify(saved.data).includes('demo-token-value'), false);
+
+  // 未启用 PIN：不能启动远程访问
+  const noPin = await call('POST', '/api/tunnel/start');
+  assert.equal(noPin.status, 409);
+  assert.equal(noPin.data.error.code, 'PIN_REQUIRED');
+
+  // 启用 PIN 后：本机没装 cloudflared 时应提示先安装
+  const pinSet = await call('POST', '/api/settings/pin', { body: { pin: '2468' } });
+  assert.equal(pinSet.status, 200);
+  // 直接用服务端派生的 token（前面 PIN 测试已把本 IP 的失败次数打满，避免再走登录限速）
+  authToken = instance.auth.currentToken();
+  assert.ok(authToken);
+
+  const unauthorized = await call('GET', '/api/tunnel', { auth: false });
+  assert.equal(unauthorized.status, 401);
+  assert.equal(unauthorized.data.error.code, 'UNAUTHORIZED');
+
+  const fresh = await call('GET', '/api/tunnel');
+  if (fresh.data.binaryInstalled) {
+    assert.equal(fresh.data.pinRequired, true);
+  } else {
+    const missing = await call('POST', '/api/tunnel/start');
+    assert.equal(missing.status, 409);
+    assert.equal(missing.data.error.code, 'CLOUDFLARED_MISSING');
+  }
+
+  // 停止一个没启动的隧道：幂等成功
+  const stopped = await call('POST', '/api/tunnel/stop');
+  assert.equal(stopped.status, 200);
+  assert.equal(stopped.data.ok, true);
+  assert.equal(stopped.data.status.state, 'idle');
+
+  // 恢复：取消 PIN
+  const cleared = await call('POST', '/api/settings/pin', { body: { pin: '' } });
+  assert.equal(cleared.status, 200);
+  authToken = '';
+});

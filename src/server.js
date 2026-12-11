@@ -22,6 +22,7 @@ import { createApi } from './api.js';
 import { createMdnsResponder, MDNS_NAME_DEFAULT } from './mdns.js';
 import { acceptWebSocket, rejectUpgrade } from './ws.js';
 import { createTalkHub } from './talk.js';
+import { createTunnelManager } from './tunnel.js';
 
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 
@@ -267,6 +268,29 @@ export async function createServer({
   });
   const auth = createAuth(store);
 
+  // 远程访问（可选）：cloudflared 隧道，必须已启用 PIN 才能启动；默认手动开启。
+  const tunnel = createTunnelManager({
+    dataDir: resolvedDataDir,
+    getPort: () => serverInfo.port || Number(port) || 8787,
+    isPinEnabled: () => Boolean(store.state?.settings?.pinHash),
+    onEvent: (type, info) => {
+      if (closed || type !== 'error') return;
+      try {
+        addLog(store, {
+          type: 'system',
+          level: 'warn',
+          result: 'fail',
+          title: '远程访问异常',
+          detail: String(info?.message || 'cloudflared 隧道异常').slice(0, 300),
+          source: 'system',
+        });
+        store.commit({ reason: 'mutation' });
+      } catch {
+        /* 忽略 */
+      }
+    },
+  });
+
   // 实时喊话：手机麦克风 → 服务器（本进程只转发二进制音频帧）→ 电脑播放端
   const talk = createTalkHub({
     logger: console,
@@ -328,7 +352,7 @@ export async function createServer({
       return `http://${ip}:${serverInfo.port}`;
     },
   });
-  api = createApi({ store, sse, presence, auth, player, serverInfo, tickMs, dataDir: resolvedDataDir, talk });
+  api = createApi({ store, sse, presence, auth, player, serverInfo, tickMs, dataDir: resolvedDataDir, talk, tunnel });
 
   function uploadDirOf() {
     return path.join(resolvedDataDir, 'bells', 'uploads');
@@ -645,6 +669,11 @@ export async function createServer({
         /* 忽略 */
       }
       try {
+        tunnel.close();
+      } catch {
+        /* 忽略 */
+      }
+      try {
         store.save();
       } catch (error) {
         console.error('[TimeMane] 退出时保存状态失败：', error?.message || error);
@@ -670,6 +699,7 @@ export async function createServer({
     presence,
     auth,
     talk,
+    tunnel,
     serverInfo,
     port: serverInfo.port,
     extraPorts: servedExtraPorts,

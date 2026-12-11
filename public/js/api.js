@@ -234,6 +234,31 @@ export const api = {
   // 实时喊话状态（在线播放端/说话端、HTTPS 是否就绪）
   talkStatus: () => apiFetch('/api/talk/status'),
 
+  // 远程访问（Cloudflare Tunnel 外网控制）
+  // 说明：start 后端最长等待 30 秒才返回 504，这里给 45 秒余量；
+  //       install 需要从 GitHub 下载约 55MB，给 5 分钟超时。
+  tunnelStatus: () => apiFetch('/api/tunnel', { timeoutMs: 12000 }),
+  tunnelUpdateSettings: (patch) => apiFetch('/api/tunnel/settings', {
+    method: 'PATCH',
+    body: patch,
+    timeoutMs: 20000,
+  }),
+  tunnelStart: () => apiFetch('/api/tunnel/start', {
+    method: 'POST',
+    body: {},
+    timeoutMs: 45000,
+  }),
+  tunnelStop: () => apiFetch('/api/tunnel/stop', {
+    method: 'POST',
+    body: {},
+    timeoutMs: 20000,
+  }),
+  tunnelInstall: () => apiFetch('/api/tunnel/install', {
+    method: 'POST',
+    body: {},
+    timeoutMs: 300000,
+  }),
+
   // 作息表
   createSchedule: (payload) => apiFetch('/api/schedules', { method: 'POST', body: payload }),
   updateSchedule: (id, payload) => apiFetch(`/api/schedules/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),

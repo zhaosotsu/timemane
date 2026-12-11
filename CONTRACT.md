@@ -7,6 +7,7 @@
 TimeMane 是部署在学校局域网内的「打铃中控台」：
 
 - **中控台 Web 应用**：电脑（Windows，作为服务器）打开 `http://127.0.0.1:8787`；手机（Android）在同一 WiFi 打开 `http://<电脑局域网IP>:8787`，可「添加到主屏幕」当原生 App 用。
+- **远程访问（可选）**：内置 Cloudflare Tunnel 管理。老师不在学校时可手动开启隧道，手机用移动流量通过 HTTPS 域名打开中控台；**必须先启用 PIN**、默认关闭、不随服务器自动启动，配置存 `data/tunnel.json`。
 - **统一管理**：一套数据（作息表 / 铃声 / 音箱 / 调休日历 / 日志）存在服务器上，Windows 与 Android 通过 SSE 实时联动同步，改一处全部端立即刷新。
 - **定时打铃**：每天按星期 + 调休日历在固定时间点，把铃声推送到局域网内的小爱同学（DLNA/UPnP 音箱）。
 - **发声渠道**：主通道 = 局域网 DLNA 音箱（小爱音箱需在「小爱音箱 App → 我的 → DLNA 音乐播放」中开启）。备用通道 = 服务器本机音频输出；「模拟模式」= 只记日志不出声，用于演示与排错。
@@ -23,8 +24,9 @@ TimeMane 是部署在学校局域网内的「打铃中控台」：
 | 图标 | 内联 SVG 或本地文件；PWA 图标由 lead 生成到 `public/icons/` |
 | 语言 | 所有界面文案、日志、文档使用简体中文（代码标识符用英文） |
 | 时间 | 服务器本地时区（Asia/Shanghai）为唯一权威时间；客户端用服务器时间偏移校准倒计时 |
-| 安全 | 仅局域网使用；PIN 保护写操作；静态文件与音频接口防目录穿越；日志不打印 PIN/密钥 |
+| 安全 | 默认仅局域网使用；可选「远程访问」（Cloudflare Tunnel，必须先启用 PIN、手动开启、不随服务器自动启动）；PIN 保护写操作；静态文件与音频接口防目录穿越；日志不打印 PIN/密钥/隧道 token |
 | 实时喊话 | WebSocket 同样零依赖（`src/ws.js` 自行实现 RFC6455 握手/帧/心跳，不允许引第三方库）；手机麦克风要求安全上下文，故可选启用 HTTPS（自签名证书放 `data/certs/`，默认端口 8443），HTTP 端口保持兼容 |
+| 远程访问（可选） | 内置 cloudflared 管理：仅手动启动、不随机启动；配置存 `data/tunnel.json`（0600，含 token，不进入 state/备份，接口只返回 `hasToken`）；`logTail` 中 token 打码为 `***`；回源固定 `127.0.0.1:<服务器端口>`；无 PIN 时拒绝启动（`PIN_REQUIRED`） |
 | 数据 | 全部状态持久化到 `data/state.json`（原子写入：临时文件 + rename），上传音频存 `data/bells/uploads/` |
 
 ## 3. 目录结构与文件所有权
@@ -38,7 +40,7 @@ timemane/
 ├─ start.sh                  [docs]  Linux/macOS/Termux 启动
 ├─ dist/                     [build] 打包产物 TimeMane.exe（不入库）
 ├─ assets/bells/             [lead]  内置铃声（.wav + .mp3）与 manifest.json
-├─ data/                     [runtime] 运行期状态、上传文件、secret（不入库）
+├─ data/                     [runtime] 运行期状态、上传文件、secret、隧道配置 data/tunnel.json（不入库）
 ├─ examples/state.sample.json[lead]  状态样例（文档/测试用）
 ├─ src/
 │  ├─ core/                  [lead]  纯逻辑：状态模型/调度/内置铃声目录
@@ -54,6 +56,7 @@ timemane/
 │  ├─ presence.js            [backend] 在线中控台设备（Windows/Android）presence
 │  ├─ net.js                 [backend] 局域网 IP、HTTP 请求工具、内网判断
 │  ├─ mdns.js                [backend] 内置 mDNS 本地域名广播（timemane.local，UDP 5353）
+│  ├─ tunnel.js              [backend] 可选：远程访问（Cloudflare Tunnel 进程/配置/状态管理，配置 data/tunnel.json）
 │  ├─ player/
 │  │  ├─ index.js            [backend] 播放编排：目标解析/并发/兜底/日志/playing 状态
 │  │  ├─ ssdp.js             [backend] SSDP 发现 DLNA MediaRenderer
@@ -69,7 +72,7 @@ timemane/
 ├─ public/                   [frontend] 中控台 SPA（index.html/app.js/...）
 ├─ test/                     [按任务] node:test 单测与集成测试
 ├─ tools/                    [lead] build-bells.js / gen-icons.py / smoke.js / xiaomi-auth.js / build-exe.ps1（单文件 exe 打包）/ launcher/TimeMane.cs（启动器源码）/ autostart.bat / doctor.bat / fix-sleep.bat
-└─ docs/                     [docs] 细分文档（使用手册、小爱 DLNA、小爱语音播报、Android、Windows 部署、FAQ）
+└─ docs/                     [docs] 细分文档（使用手册、小爱 DLNA、小爱语音播报、Android、Windows 部署、远程访问、FAQ）
 ```
 
 **写入边界（硬性）**：每个 Agent 只写自己名下的文件；禁止修改别人文件、禁止 `git checkout`/`reset`。需要别人改时写进报告由 lead 协调。
@@ -212,6 +215,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 - `runtime.speakersStatus`：`{ "spk-x": { "online": true, "checkedAt": ISO, "detail": "ok", "transport": "STOPPED" } }`。
 - 服务器启动时：`playing = null`、`speakersStatus = {}`、`fired` 保留最近 7 天。
 - 日志写入同时推送 SSE。
+- `data/tunnel.json`（远程访问配置，独立于 state，不进入备份）：`{ "mode": "named"|"quick", "hostname": "bell.example.com", "token": "..." }`；文件权限 0600，token 仅存本机、不进入 `state.json`、不进入 `/api/backup` 导出、任何接口只返回 `hasToken`（不回显明文）；未启用 PIN 时禁止启动隧道。
 
 ### 5.2 日历语义
 
@@ -244,7 +248,7 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 
 - 未设置 PIN 时全部开放。
 - 设置 PIN 后：除 `GET /api/health`、`GET /api/auth`、`POST /api/login`、静态文件外，所有 `/api/*` 需要请求头 `X-Token: <token>`（GET 也可用 `?token=`）。SSE 必须带 `?token=`。
-- `POST /api/login { "pin": "1234" }` → `200 { "token": "...", "pinEnabled": true }`；错误 PIN → `401 { "error": { "code": "BAD_PIN", "message": "PIN 错误" } }`。失败 5 次/分钟限速。
+- `POST /api/login { "pin": "1234" }` → `200 { "token": "...", "pinEnabled": true }`；错误 PIN → `401 { "error": { "code": "BAD_PIN", "message": "PIN 错误" } }`。失败按 **IP 限速**：同一 IP 60 秒内最多 5 次失败；连续失败 10 次封禁该 IP 10 分钟（保留原有全局限速，避免把正常用户锁死）。
 - Token = HMAC-SHA256(secret, "timemane:" + sha256(pin)) 的 hex，secret 存 `data/secret.txt`（首次启动生成 32 字节随机）。PIN 存储为 `sha256("timemane-pin:" + pin)` 的 hex。
 
 ### 7.2 通用响应
@@ -284,6 +288,11 @@ MDNS_NAME=bell node src/server.js  # 用 bell.local 代替 timemane.local
 | POST | `/api/ai/parse` | `{ instruction }`（≤500 字）；启用且有 Key 走大模型，否则/失败回退本地规则 | `{ source:"llm"\|"local", ok, summary, operations, warnings, message? }` |
 | POST | `/api/ai/apply` | `{ operations }` 应用预览过的操作（支持撤销最近一次） | `{ state, runtime, ok, changed, summary, diff, warnings }` |
 | POST | `/api/ai/undo` | 撤销最近一次 AI 处理 | `{ state, runtime, ok, message }` |
+| GET | `/api/tunnel` | 远程访问状态（token 只返回 `hasToken`，`logTail` 已打码）：`{ supported, binaryInstalled, binaryPath, pinRequired, state, running, mode, url, startedAt, lastError, logTail, config:{mode,hostname,hasToken} }` | 同左 |
+| PATCH | `/api/tunnel/settings` | `{ mode?, hostname?, token? }`；`mode: "named"\|"quick"`；`hostname` 仅字母数字点横线；`token` 空串=不修改（≤512） | `{ ok:true, ...状态字段（含 config） }` |
+| POST | `/api/tunnel/start` | 启动隧道（固定域名需已保存 hostname+token）；必须已启用 PIN；30 秒未就绪超时；返回状态结构 | `{ ok:true, status }`；`409 PIN_REQUIRED` / `409 CLOUDFLARED_MISSING` / `400 TUNNEL_TOKEN_MISSING` / `400 TUNNEL_HOSTNAME_MISSING` / `504 TUNNEL_START_TIMEOUT` |
+| POST | `/api/tunnel/stop` | 停止隧道 | `{ ok:true, status }` |
+| POST | `/api/tunnel/install` | 下载 cloudflared 到 `data/bin/` | `{ ok:true, path, bytes }`；`409 TUNNEL_UNSUPPORTED` / `502 TUNNEL_DOWNLOAD_FAILED` |
 | POST | `/api/bells/upload?name=xxx.mp3` | 原始二进制 body（`Content-Type: audio/mpeg` 等），≤20MB，支持 mp3/wav/m4a/ogg/flac | `201 { state, runtime, bell }` |
 | PATCH | `/api/bells/:id` | `{ name }`（内置铃声只允许改名） | `{ state, runtime }` |
 | DELETE | `/api/bells/:id` | 删除自定义铃声（内置不可删；被日程引用时 409 `BELL_IN_USE`） | `{ state, runtime }` |
@@ -446,6 +455,7 @@ player.discover({ timeoutMs })
 9. `docs/phone-talk.md`：实时喊话：原理与限制、HTTPS 证书生成（`tools/make-cert.bat`）、播放端使用、手机访问、延迟/音质、排错表与安全说明。
 10. `docs/pc-only.md`：只用电脑打铃：方案对比（电脑声卡 / DLNA 音箱 / 小爱云端播报 / 闲置手机 / 蓝牙）、接线、防睡眠（`tools\fix-sleep.bat`）、开机自启与自动登录（`tools\autostart.bat`）、`tools\doctor.bat` 体检项目与「失效」排查表、维护命令。
 11. `docs/exe.md`：单文件 EXE：使用（双击/首次导入配置/放对目录）、命令表（`--silent/--stop/--status/--doctor/--autostart/--autostart-off/--import-data`）、数据位置与备份迁移、更新卸载、自己构建（`tools\build-exe.ps1`）、为什么没有 APK（PWA 说明）、常见问题（双击没反应/首次慢/端口/换目录）。
+12. `docs/remote-access.md`：远程访问（外网控制，可选）：为什么用/安全前提（必须先设 PIN、默认关闭、用完停止）、方案对比（固定域名/快速隧道/Tailscale/端口映射）、Cloudflare 固定域名完整步骤、快速隧道、手机使用、停止与彻底删除、故障排查表、安全清单、隐私说明（TLS 在 Cloudflare 边缘终结）。
 
 文档中链接真实可信（可引用小米官方帮助页等），命令与文件名必须和仓库一致。`.bat`/`.sh` 要能用（UTF-8、检测 node、提示地址）。
 
@@ -458,6 +468,7 @@ player.discover({ timeoutMs })
 - HTTPS：`tools/make-cert.ps1` 生成的证书（`data/certs/server.pfx`）能在 8443 端口启动 `https` 与 `wss`；无证书时服务照常启动且 `httpsReady=false`。
 - 只用电脑打铃：`tools\autostart.ps1`（安装/卸载/状态/停止）在 Windows PowerShell 5.1 下可运行，快捷方式指向 `tools\start-hidden.vbs`；`tools\doctor.ps1` 只读输出体检结果且不修改系统设置；`tools\fix-sleep.bat` 通过 UAC 自提权执行 `powercfg`。
 - 单文件 EXE：`tools\build-exe.ps1` 构建成功产出 `dist\TimeMane.exe`；`TimeMane.exe --silent` 能首次解压并启动（`/api/health` 返回 `name=timemane` 与当前版本）、`--stop` 能停止、`--import-data <dir>` 能导入原 `data`；内置 `node\node.exe` 被 `start-hidden.vbs` 优先使用；启动器源码在 Windows 自带 csc（.NET Framework 4.x）下编译通过。
+- 远程访问：未启用 PIN 时 `POST /api/tunnel/start` 返回 `409 PIN_REQUIRED`；未安装 cloudflared 时返回 `409 CLOUDFLARED_MISSING`；`GET /api/tunnel` 不返回 token 明文且 `logTail` 中 token 为 `***`；隧道不随服务器启动自动开启。真实快速隧道需从公网访问 `/api/health` 验证（PIN 登录后），固定域名由 lead 用真实 token 验证。
 - 调度器单测（lead）：日历覆盖、周末/调休、skip/extra、fired 去重、宽限补播、next 跨天、时区本地时间正确。
 - 前端：Chrome 无报错打开（控制台 error 为空），主要流程手工可用；`/manifest.webmanifest` 与 `/sw.js` 可访问；移动端 375px 无横向滚动。
 - 所有 Agent 完成后在报告里列出：改动文件、运行过的命令与结果、未解决风险、给 lead 的集成注意事项。

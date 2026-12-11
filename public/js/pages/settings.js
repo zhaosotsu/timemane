@@ -10,6 +10,7 @@ import {
   fmtDateCN,
   fmtDuration,
   fmtRelative,
+  fmtBytes,
   copyText,
 } from '../util.js';
 import { icon, platformIconName } from '../icons.js';
@@ -20,6 +21,7 @@ import {
   card,
   confirmDialog,
   formRow,
+  loadingBlock,
   openModal,
   pageHead,
   runAction,
@@ -53,6 +55,29 @@ let aiStatusRequested = false;
 let aiStatusFailed = false;
 /** 最近一次 AI 连接测试结果：{ ok, message } */
 let aiTestResult = null;
+
+/**
+ * 远程访问（Cloudflare Tunnel）状态与 4 秒轮询。
+ * 轮询在离开设置页（hashchange/pagehide/页面隐藏）时清理；回到设置页会重新启动。
+ */
+const tunnelState = {
+  /** GET /api/tunnel 的返回结构（null 表示还没拉到） */
+  status: null,
+  statusLoaded: false,
+  requested: false,
+  polling: false,
+  loadError: '',
+  /** 当前进行中的操作：'' | 'start' | 'stop' | 'install' */
+  busy: '',
+  pollTimer: null,
+  cleanupBound: false,
+  /** 只在当前渲染周期内有效的 DOM 引用 */
+  ui: {
+    ctx: null,
+    headBadge: null,
+    statusSlot: null,
+  },
+};
 
 export function render(view, ctx) {
   const state = getState();
@@ -103,6 +128,7 @@ export function render(view, ctx) {
         appearanceCard(ctx),
         xiaomiTtsCard(settings, ctx),
         pinCard(settings, ctx),
+        tunnelCard(ctx),
       ),
       h('div', { class: 'settings-col' },
         aiSettingsCard(settings, ctx),
@@ -112,6 +138,9 @@ export function render(view, ctx) {
       ),
     ),
   );
+
+  // 卡片已挂载到页面后再绘制一次远程访问状态（挂载前 isConnected 为 false，无法替换节点）
+  paintTunnelStatus();
 }
 
 /* ---------------------------------------------------------------- 学校信息 */
@@ -1155,4 +1184,544 @@ function aiSettingsCard(settings, ctx) {
       h('p', { class: 'muted small', text: '隐私提示：解析指令时会发送到你填写的接口；不填 Key 时用本地规则，不联网。' }),
     ],
   });
+}
+
+/* ==========================================================================
+   远程访问（外网控制 / Cloudflare Tunnel）
+   ========================================================================== */
+
+/** 隧道状态 -> 徽章文案与色调 */
+const TUNNEL_STATE_META = {
+  idle: { label: '未开启', tone: 'neutral' },
+  starting: { label: '启动中…', tone: 'info' },
+  running: { label: '运行中', tone: 'ok' },
+  stopping: { label: '正在停止', tone: 'warn' },
+  error: { label: '异常', tone: 'danger' },
+};
+
+/**
+ * 「远程访问（外网控制）」卡片
+ * 结构：状态区（轮询动态刷新）+ 配置区（不随轮询重建，避免打断输入）+ 安全提示
+ */
+function tunnelCard(ctx) {
+  tunnelState.ui.ctx = ctx;
+
+  const headBadge = badge('读取中…', 'neutral');
+  headBadge.dataset.testid = 'tunnel-status-badge';
+  tunnelState.ui.headBadge = headBadge;
+
+  const statusSlot = h('div', { class: 'tunnel-status-slot', dataset: { testid: 'tunnel-status-panel' } });
+  tunnelState.ui.statusSlot = statusSlot;
+
+  // 首次进入设置页拉一次状态；运行期间每 4 秒轮询
+  ensureTunnelStatus(ctx);
+  startTunnelPolling(ctx, { immediate: tunnelState.statusLoaded });
+
+  const cardEl = card({
+    title: '远程访问（外网控制）',
+    desc: '手机用流量也能打开中控台；默认关闭，需要时手动开启，用完请停止。',
+    iconName: 'link',
+    className: 'tunnel-card',
+    actions: [headBadge],
+    children: [
+      statusSlot,
+      tunnelConfigSection(ctx),
+      tunnelSecurityNote(),
+    ],
+  });
+  cardEl.dataset.testid = 'tunnel-card';
+  paintTunnelStatus();
+  return cardEl;
+}
+
+/** 配置文件区（每次页面渲染重建一次，轮询不会碰它） */
+function tunnelConfigSection(ctx) {
+  const config = tunnelState.status?.config || {};
+  const initialMode = config.mode === 'quick' ? 'quick' : 'named';
+
+  const modeSelect = selectControl([
+    { value: 'named', label: '固定域名（推荐）' },
+    { value: 'quick', label: '快速隧道（临时验证，地址每次变）' },
+  ], initialMode, {});
+  modeSelect.dataset.testid = 'tunnel-mode';
+  modeSelect.setAttribute('aria-label', '远程访问模式');
+
+  const hostnameInput = h('input', {
+    class: 'input',
+    type: 'text',
+    maxlength: '253',
+    placeholder: 'bell.example.com',
+    value: config.hostname || '',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    dataset: { testid: 'tunnel-hostname' },
+  });
+  const tokenInput = h('input', {
+    class: 'input',
+    type: 'password',
+    maxlength: '512',
+    placeholder: config.hasToken ? '已保存，留空不修改' : '粘贴 Cloudflare Tunnel 令牌（token）',
+    autocomplete: 'new-password',
+    dataset: { testid: 'tunnel-token' },
+  });
+
+  const hostnameField = h('div', { class: 'tunnel-field' },
+    formRow({
+      label: '固定域名',
+      control: hostnameInput,
+      hint: '填写 Cloudflare Tunnel 的 Public Hostname，例如 bell.example.com；回源地址用 http://127.0.0.1:8787',
+    }),
+  );
+  const tokenField = h('div', { class: 'tunnel-field' },
+    formRow({
+      label: '隧道令牌（token）',
+      control: tokenInput,
+      hint: config.hasToken
+        ? '服务器已保存令牌，前端不会拿到明文；留空表示不修改'
+        : '在 Cloudflare Zero Trust → Networks → Tunnels 中复制；只保存在服务器 data/tunnel.json',
+    }),
+  );
+
+  const updateVisibility = () => {
+    const quick = modeSelect.value === 'quick';
+    hostnameField.hidden = quick;
+    tokenField.hidden = quick;
+  };
+  modeSelect.addEventListener('change', updateVisibility);
+  updateVisibility();
+
+  const saveBtn = h('button', {
+    class: 'btn btn-primary btn-sm',
+    type: 'button',
+    dataset: { testid: 'tunnel-save' },
+  }, icon('check', 15), '保存配置');
+  saveBtn.addEventListener('click', () => saveTunnelConfig(ctx, {
+    modeSelect,
+    hostnameInput,
+    tokenInput,
+    saveBtn,
+  }));
+
+  return h('div', { class: 'tunnel-config', dataset: { testid: 'tunnel-config' } },
+    h('div', { class: 'tunnel-section-title' }, icon('settings', 15), h('span', { text: '隧道配置' })),
+    formRow({ label: '模式', control: modeSelect }),
+    hostnameField,
+    tokenField,
+    h('div', { class: 'card-actions right' }, saveBtn),
+  );
+}
+
+/** 静态安全提醒 */
+function tunnelSecurityNote() {
+  return h('div', { class: 'tunnel-security', dataset: { testid: 'tunnel-security' } },
+    icon('shield', 16),
+    h('div', { class: 'tunnel-security-body' },
+      h('strong', { text: '安全提醒' }),
+      h('ul', { class: 'tunnel-security-list' },
+        h('li', { text: '远程地址只发给自己，不要发到群里或公开。' }),
+        h('li', { text: '不用时请点「停止隧道」；隧道默认关闭，不会随服务器自动启动。' }),
+        h('li', { text: '建议把 PIN 设为 6 位以上，并定期检查运行日志。' }),
+      ),
+    ),
+  );
+}
+
+/* --------------------------------------------------------- 状态获取与轮询 */
+
+/** 首次进入设置页时拉一次隧道状态 */
+function ensureTunnelStatus(ctx) {
+  if (tunnelState.statusLoaded || tunnelState.requested) return;
+  tunnelState.requested = true;
+  api.tunnelStatus()
+    .then((res) => {
+      tunnelState.requested = false;
+      tunnelState.status = res || null;
+      tunnelState.statusLoaded = true;
+      tunnelState.loadError = '';
+      startTunnelPolling(ctx);
+      if (ctx && typeof ctx.rerender === 'function') ctx.rerender();
+      else paintTunnelStatus();
+    })
+    .catch((error) => {
+      tunnelState.requested = false;
+      tunnelState.statusLoaded = true;
+      tunnelState.loadError = error?.message || '无法获取远程访问状态';
+      startTunnelPolling(ctx);
+      if (ctx && typeof ctx.rerender === 'function') ctx.rerender();
+      else paintTunnelStatus();
+    });
+}
+
+/** 启动 4 秒轮询（已启动则忽略；离开设置页时清理） */
+function startTunnelPolling(ctx, { immediate = false } = {}) {
+  bindTunnelCleanup();
+  if (tunnelState.pollTimer) return;
+  if (immediate) refreshTunnel(ctx);
+  tunnelState.pollTimer = setInterval(() => refreshTunnel(tunnelState.ui.ctx), 4000);
+}
+
+/** 清理轮询 timer */
+function stopTunnelPolling() {
+  if (tunnelState.pollTimer) {
+    clearInterval(tunnelState.pollTimer);
+    tunnelState.pollTimer = null;
+  }
+}
+
+/** 切页/页面隐藏时清理（参考喊话页 bindCleanup 写法） */
+function bindTunnelCleanup() {
+  if (tunnelState.cleanupBound) return;
+  tunnelState.cleanupBound = true;
+  window.addEventListener('hashchange', () => {
+    if (!location.hash.startsWith('#/settings')) stopTunnelPolling();
+  });
+  window.addEventListener('pagehide', stopTunnelPolling);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      stopTunnelPolling();
+    } else if (location.hash.startsWith('#/settings') && tunnelState.ui.statusSlot?.isConnected) {
+      startTunnelPolling(tunnelState.ui.ctx, { immediate: true });
+    }
+  });
+}
+
+/** 拉取最新隧道状态（轮询/手动刷新共用） */
+async function refreshTunnel(ctx, { silent = true } = {}) {
+  if (tunnelState.polling) return;
+  tunnelState.polling = true;
+  try {
+    const res = await api.tunnelStatus();
+    const recovered = Boolean(tunnelState.loadError);
+    tunnelState.status = res || null;
+    tunnelState.statusLoaded = true;
+    tunnelState.loadError = '';
+    paintTunnelStatus();
+    // 接口恢复后重建一次页面，让配置区拿到服务端真实配置
+    if (recovered && ctx && typeof ctx.rerender === 'function') ctx.rerender();
+  } catch (error) {
+    if (!silent) toastError(error);
+    // 已有缓存状态时静默忽略瞬时网络错误，避免界面闪烁
+    if (!tunnelState.status) {
+      tunnelState.loadError = error?.message || '无法获取远程访问状态';
+      paintTunnelStatus();
+    }
+  } finally {
+    tunnelState.polling = false;
+  }
+}
+
+/** 合并 PATCH / start / stop 返回的状态字段 */
+function applyTunnelStatusResponse(res) {
+  if (!res || typeof res !== 'object') return;
+  const payload = res.status && typeof res.status === 'object' ? res.status : res;
+  const next = { ...(tunnelState.status || {}) };
+  const keys = [
+    'supported', 'binaryInstalled', 'binaryPath', 'pinRequired', 'state',
+    'running', 'mode', 'url', 'startedAt', 'lastError', 'logTail', 'config',
+  ];
+  for (const key of keys) {
+    if (payload[key] !== undefined) next[key] = payload[key];
+  }
+  tunnelState.status = next;
+  tunnelState.statusLoaded = true;
+  tunnelState.loadError = '';
+  paintTunnelStatus();
+}
+
+/* ------------------------------------------------------------- 状态绘制 */
+
+/** 重绘卡片头部徽章 + 状态区（不触碰配置区输入框） */
+function paintTunnelStatus() {
+  const ui = tunnelState.ui;
+  const status = tunnelState.status;
+  const ctx = ui.ctx;
+
+  const meta = TUNNEL_STATE_META[status?.state] || TUNNEL_STATE_META.idle;
+  const headLabel = tunnelState.loadError ? '接口不可用' : meta.label;
+  const headTone = tunnelState.loadError ? 'danger' : meta.tone;
+  if (ui.headBadge && ui.headBadge.isConnected) {
+    const next = badge(headLabel, headTone);
+    next.dataset.testid = 'tunnel-status-badge';
+    ui.headBadge.replaceWith(next);
+    ui.headBadge = next;
+  }
+
+  const slot = ui.statusSlot;
+  if (!slot || !slot.isConnected) return;
+  slot.innerHTML = '';
+
+  if (tunnelState.loadError && !status) {
+    slot.appendChild(tunnelNote('danger', 'warn', `远程访问服务不可用：${tunnelState.loadError}`, null, 'tunnel-load-error'));
+    const retryBtn = h('button', {
+      class: 'btn btn-ghost btn-sm',
+      type: 'button',
+      dataset: { testid: 'tunnel-retry' },
+    }, icon('refresh', 15), '重试');
+    retryBtn.addEventListener('click', () => {
+      tunnelState.loadError = '';
+      tunnelState.statusLoaded = false;
+      tunnelState.requested = false;
+      ensureTunnelStatus(ctx);
+      refreshTunnel(ctx, { silent: true });
+      paintTunnelStatus();
+    });
+    slot.appendChild(h('div', { class: 'tunnel-row-actions' }, retryBtn));
+    return;
+  }
+  if (!status) {
+    slot.appendChild(loadingBlock('正在读取远程访问状态…'));
+    return;
+  }
+
+  const state = status.state || (status.running ? 'running' : 'idle');
+  const config = status.config || {};
+
+  slot.appendChild(h('p', { class: 'tunnel-mode-line muted small' },
+    h('span', {
+      text: `当前配置：${config.mode === 'quick'
+        ? '快速隧道（地址每次启动都会变化）'
+        : `固定域名${config.hostname ? ` · ${config.hostname}` : '（尚未填写域名）'}`}`,
+    }),
+  ));
+
+  if (status.pinRequired === false) {
+    slot.appendChild(tunnelNote('warn', 'lock',
+      '需先启用 PIN，否则任何人拿到地址都能控制打铃。请在上方「访问安全（PIN）」中设置 PIN 后再开启远程访问。',
+      null, 'tunnel-pin-warning'));
+  }
+
+  if (status.binaryInstalled === false) {
+    slot.appendChild(tunnelInstallPanel(ctx, status));
+  }
+
+  if (status.url) {
+    slot.appendChild(tunnelUrlRow(status));
+    slot.appendChild(h('p', {
+      class: 'muted small',
+      text: `启动于 ${fmtRelative(status.startedAt, serverNow())}${config.mode === 'quick' ? ' · 快速隧道地址在重启后会变化' : ''}`,
+    }));
+  } else if (state === 'starting') {
+    slot.appendChild(tunnelNote('info', 'sync', '正在连接 Cloudflare 并获取公网地址，通常需要 5–15 秒…', null, 'tunnel-starting'));
+  }
+
+  if (state === 'error' && status.lastError) {
+    slot.appendChild(tunnelNote('danger', 'error', status.lastError, null, 'tunnel-error'));
+  }
+
+  slot.appendChild(tunnelActionsRow(status, state, ctx));
+
+  const logTail = Array.isArray(status.logTail) ? status.logTail.filter(Boolean) : [];
+  if (logTail.length) slot.appendChild(tunnelLogDetails(logTail));
+}
+
+/** 提示块 */
+function tunnelNote(tone, iconName, text, extra = null, testid = '') {
+  const node = h('div', { class: `tunnel-note is-${tone}` },
+    icon(iconName, 16),
+    h('div', { class: 'tunnel-note-body' },
+      h('span', { class: 'tunnel-note-text', text }),
+      extra,
+    ),
+  );
+  if (testid) node.dataset.testid = testid;
+  return node;
+}
+
+/** cloudflared 未安装提示 + 下载按钮 */
+function tunnelInstallPanel(ctx, status) {
+  const supported = status.supported !== false;
+  const installing = tunnelState.busy === 'install';
+  const installBtn = supported ? h('button', {
+    class: `btn btn-primary btn-sm${installing ? ' is-busy' : ''}`,
+    type: 'button',
+    disabled: installing ? '' : null,
+    dataset: { testid: 'tunnel-install' },
+  }, icon('download', 15), installing ? '下载中…' : '下载 cloudflared（约 55MB）') : null;
+  if (installBtn) installBtn.addEventListener('click', () => installCloudflared(ctx));
+
+  return h('div', { class: 'tunnel-note is-warn', dataset: { testid: 'tunnel-install-panel' } },
+    icon('warn', 16),
+    h('div', { class: 'tunnel-note-body' },
+      h('strong', { text: '未检测到 cloudflared' }),
+      h('p', { class: 'tunnel-note-text', text: supported
+        ? '内置下载会从 GitHub Releases 获取 cloudflared（Windows x64 约 55MB），请确保服务器可以访问外网。'
+        : '当前平台不支持内置下载：请手动安装 cloudflared 并放到 tools/bin/ 或加入 PATH，再重启服务。' }),
+      installBtn ? h('div', { class: 'tunnel-note-actions' }, installBtn) : null,
+    ),
+  );
+}
+
+/** 运行地址 + 复制按钮 */
+function tunnelUrlRow(status) {
+  const url = String(status.url || '');
+  const input = h('input', {
+    class: 'input tunnel-url-input',
+    type: 'text',
+    readonly: '',
+    value: url,
+    'aria-label': '远程访问地址',
+    dataset: { testid: 'tunnel-url' },
+  });
+  input.addEventListener('focus', () => input.select());
+  const copyBtn = h('button', {
+    class: 'btn btn-ghost btn-sm',
+    type: 'button',
+    dataset: { testid: 'tunnel-copy' },
+  }, icon('copy', 15), '复制');
+  copyBtn.addEventListener('click', async () => {
+    const ok = await copyText(url);
+    toast(ok ? `已复制远程地址：${url}` : '复制失败，请手动选中地址复制', { type: ok ? 'success' : 'warn' });
+  });
+  return h('div', { class: 'tunnel-url-row' }, icon('link', 16), input, copyBtn);
+}
+
+/** 启动 / 停止按钮（按状态互斥） */
+function tunnelActionsRow(status, state, ctx) {
+  const busy = tunnelState.busy;
+  const actions = [];
+  const runningLike = state === 'running' || state === 'starting' || state === 'stopping' || status.running === true;
+
+  if (runningLike) {
+    const stopping = state === 'stopping' || busy === 'stop';
+    const stopBtn = h('button', {
+      class: `btn btn-danger btn-sm${busy === 'stop' ? ' is-busy' : ''}`,
+      type: 'button',
+      disabled: stopping || Boolean(busy && busy !== 'stop') ? '' : null,
+      dataset: { testid: 'tunnel-stop' },
+    }, icon('stop', 15), stopping ? '正在停止…' : '停止隧道');
+    stopBtn.addEventListener('click', () => stopTunnel(ctx));
+    actions.push(stopBtn);
+    actions.push(h('span', { class: 'muted small', text: '用完请及时停止，避免长期暴露在公网。' }));
+  } else {
+    const prerequisitesReady = status.pinRequired !== false && status.binaryInstalled !== false;
+    const starting = busy === 'start';
+    const startBtn = h('button', {
+      class: `btn btn-primary btn-sm${starting ? ' is-busy' : ''}`,
+      type: 'button',
+      disabled: starting || !prerequisitesReady ? '' : null,
+      dataset: { testid: 'tunnel-start' },
+    }, icon('play', 15), starting ? '启动中…' : '启动隧道');
+    startBtn.addEventListener('click', () => startTunnel(ctx));
+    actions.push(startBtn);
+    if (!prerequisitesReady) {
+      actions.push(h('span', {
+        class: 'muted small',
+        text: status.pinRequired === false ? '需先启用 PIN' : '需先安装 cloudflared',
+      }));
+    }
+  }
+  return h('div', { class: 'tunnel-row-actions' }, actions);
+}
+
+/** 可展开的运行日志 */
+function tunnelLogDetails(logTail) {
+  return h('details', { class: 'tunnel-log', dataset: { testid: 'tunnel-log' } },
+    h('summary', {}, icon('file', 14), h('span', { text: `查看运行日志（${logTail.length} 行）` })),
+    h('pre', { class: 'tunnel-log-pre', text: logTail.join('\n') }),
+  );
+}
+
+/* --------------------------------------------------------------- 操作 */
+
+/** 保存隧道配置 */
+async function saveTunnelConfig(ctx, refs) {
+  const mode = refs.modeSelect.value === 'quick' ? 'quick' : 'named';
+  const hostname = refs.hostnameInput.value.trim();
+  const tokenValue = refs.tokenInput.value.trim();
+  if (mode === 'named') {
+    if (!hostname) {
+      toast('请填写固定域名，例如 bell.example.com', { type: 'warn' });
+      refs.hostnameInput.focus();
+      return;
+    }
+    if (!/^[A-Za-z0-9.-]+$/.test(hostname)) {
+      toast('域名只能包含字母、数字、点与横线', { type: 'warn' });
+      refs.hostnameInput.focus();
+      return;
+    }
+    if (!tokenValue && !tunnelState.status?.config?.hasToken) {
+      toast('首次开启固定域名需要填写隧道令牌（token）', { type: 'warn' });
+      refs.tokenInput.focus();
+      return;
+    }
+  }
+
+  const patch = { mode };
+  if (mode === 'named') patch.hostname = hostname;
+  if (tokenValue) patch.token = tokenValue;
+
+  setBusy(refs.saveBtn, true);
+  try {
+    const res = await api.tunnelUpdateSettings(patch);
+    applyTunnelStatusResponse(res);
+    toast('隧道配置已保存', { type: 'success' });
+    // 重建配置区：清空令牌输入框并更新「已保存，留空不修改」占位
+    if (ctx && typeof ctx.rerender === 'function') ctx.rerender();
+  } catch (error) {
+    toastError(error);
+  } finally {
+    setBusy(refs.saveBtn, false);
+  }
+}
+
+/** 启动隧道 */
+async function startTunnel(ctx) {
+  if (tunnelState.busy) return;
+  tunnelState.busy = 'start';
+  paintTunnelStatus();
+  try {
+    const res = await api.tunnelStart();
+    applyTunnelStatusResponse(res);
+    const url = tunnelState.status?.url;
+    toast(url ? `远程访问已启动：${url}` : '远程访问已启动', { type: 'success', timeout: 4500 });
+    refreshTunnel(ctx, { silent: true });
+  } catch (error) {
+    // 优先展示后端 message（PIN_REQUIRED / CLOUDFLARED_MISSING / 504 等）
+    toastError(error);
+    refreshTunnel(ctx, { silent: true });
+  } finally {
+    tunnelState.busy = '';
+    paintTunnelStatus();
+  }
+}
+
+/** 停止隧道 */
+async function stopTunnel(ctx) {
+  if (tunnelState.busy) return;
+  tunnelState.busy = 'stop';
+  paintTunnelStatus();
+  try {
+    const res = await api.tunnelStop();
+    applyTunnelStatusResponse(res);
+    toast('远程访问已停止', { type: 'success' });
+    refreshTunnel(ctx, { silent: true });
+  } catch (error) {
+    toastError(error);
+    refreshTunnel(ctx, { silent: true });
+  } finally {
+    tunnelState.busy = '';
+    paintTunnelStatus();
+  }
+}
+
+/** 下载 cloudflared */
+async function installCloudflared(ctx) {
+  if (tunnelState.busy) return;
+  tunnelState.busy = 'install';
+  paintTunnelStatus();
+  try {
+    const res = await api.tunnelInstall();
+    const bytes = Number(res?.bytes);
+    toast(Number.isFinite(bytes) && bytes > 0
+      ? `cloudflared 已下载完成（${fmtBytes(bytes)}）`
+      : 'cloudflared 已下载完成', { type: 'success', timeout: 4000 });
+    await refreshTunnel(ctx, { silent: true });
+  } catch (error) {
+    // 优先展示后端 message（TUNNEL_UNSUPPORTED / TUNNEL_DOWNLOAD_FAILED）
+    toastError(error);
+    refreshTunnel(ctx, { silent: true });
+  } finally {
+    tunnelState.busy = '';
+    paintTunnelStatus();
+  }
 }

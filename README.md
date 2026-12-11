@@ -2,7 +2,7 @@
 
 **让学校用一套中控台管理全楼打铃。**
 
-TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱、调休日历和日志集中管理；到点后由服务器通过局域网 DLNA 把铃声推送到各楼层的小爱音箱。电脑和 Android 手机在同一个 WiFi 下打开网页就能操作，两端实时同步，不需要装 App、不需要连外网、不需要数据库。
+TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱、调休日历和日志集中管理；到点后由服务器通过局域网 DLNA 把铃声推送到各楼层的小爱音箱。电脑和 Android 手机在同一个 WiFi 下打开网页就能操作，两端实时同步，不需要装 App、不需要数据库；默认在校园局域网内使用，不依赖互联网，需要时可选开启「远程访问」，用手机流量也能打开中控台。
 
 > **一句话理解**：一台 Windows 电脑当「大脑」，手机当「遥控器」，小爱音箱当「喇叭」，路由器把它们连在一起。
 
@@ -25,13 +25,14 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 | 🖥️ 本机声卡打铃 | 没有可用音箱时，到点直接用服务器电脑的声卡出声（`localFallback`）——只用一台电脑也能可靠打铃；配套 `tools\autostart.bat` 开机自启、`tools\doctor.bat` 一键体检、`tools\fix-sleep.bat` 关闭自动睡眠、`tools\night-mode.bat` 夜间自动休眠/早晨唤醒，见 [docs/pc-only.md](docs/pc-only.md) |
 | 📦 单文件 EXE | 不想装 Node、不想看黑窗口？可构建成 **41 MB 的 `TimeMane.exe`**（内置 Node.js 运行时）：双击启动、自动解压、首次可导入原配置，维护命令 `--stop / --status / --doctor / --autostart` 全在 exe 里，见 [docs/exe.md](docs/exe.md) |
 | 🌐 好记地址 | 内置 mDNS 广播，同一 WiFi 下用 **<http://timemane.local>** 打开（Windows 与 Android 12+ 原生支持，免记 IP、免改 hosts/DNS；也可回到 IP 地址） |
+| 🛰️ 远程访问（可选） | 内置 Cloudflare Tunnel 管理：老师不在学校时，手机用移动流量也能打开中控台（**必须先启用 PIN**，默认关闭、手动开启、用完可停）；支持固定域名（`https://bell.example.com`）与快速隧道两种模式，见 [docs/remote-access.md](docs/remote-access.md) |
 | 🎨 外观主题 | 默认浅色，可一键切换深色或跟随系统（顶栏太阳/月亮按钮、设置 → 外观），切换带平滑动效；手机、电脑可各自设置 |
 | 🗣️ 小爱语音播报（可选） | 不支持 DLNA 的小爱音箱，可通过小米云端在打铃时**朗读日程名**（需联网，默认关闭），见 [docs/xiaomi-tts.md](docs/xiaomi-tts.md) |
 | 🤖 AI 调整课表 | 用一句中文改作息（顺延、放假、换铃、改时长、开关正式铃等）：可接 DeepSeek 等 OpenAI 兼容接口，也可零配置用**本地规则**（不联网、免费）；解析后先看变更预览再应用，可撤销一次，见 [docs/ai.md](docs/ai.md) |
 | 🔐 PIN 保护 | 可选设置 4–8 位数字 PIN，防止学生误改作息表；开启后打开中控台就需要输入 PIN（查看与修改都受保护）；未设置时全部开放 |
 | 💾 备份恢复 | 设置页一键导出 / 导入 JSON，数据全部在本机 `data/` 目录，可整体拷贝迁移 |
 
-> **提示**：打铃、作息表、音箱等核心功能全部在局域网内运行，**不依赖互联网**；标注「需联网」的附加功能（小爱语音播报、AI 大模型解析）在断网时自动降级或不可用，不影响打铃。AI 不启用大模型时用本地规则，同样不联网。
+> **提示**：打铃、作息表、音箱等核心功能全部在局域网内运行，**不依赖互联网**；标注「需联网」的附加功能（小爱语音播报、AI 大模型解析）在断网时自动降级或不可用，不影响打铃。AI 不启用大模型时用本地规则，同样不联网。「远程访问」是可选的外网通道（需 Cloudflare 账号/域名），默认关闭，不开启时完全局域网运行。
 
 ---
 
@@ -76,7 +77,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 ## 二、整体架构
 
 ```
-路由器 / 同一 WiFi（纯局域网，不依赖互联网）
+路由器 / 同一 WiFi（默认纯局域网，不依赖互联网）
 │
 ├─ Windows 电脑（服务器，常开）
 │    node src/server.js         → 监听 0.0.0.0:8787
@@ -100,6 +101,7 @@ TimeMane 部署在学校的 Windows 电脑上，把作息表、铃声、音箱�
 - 手机访问必须用**服务器的局域网 IP**（不是 `127.0.0.1`），启动脚本会直接打印出来。
 - 服务器只负责「告诉音箱播哪个地址」，音频流由音箱从服务器拉取，因此音箱必须能访问到服务器的 8787 端口。
 - 小爱音箱需要先在小爱音箱 App 里打开 **DLNA 音乐播放**，详见 [docs/xiaoai-dlna.md](docs/xiaoai-dlna.md)。
+- **可选外网访问**：在「设置 → 远程访问（外网控制）」手动开启 Cloudflare 隧道后，手机用流量访问 `https://bell.example.com`；默认关闭，需先启用 PIN，用完停止，详见 [docs/remote-access.md](docs/remote-access.md)。
 
 ---
 
@@ -166,6 +168,7 @@ timemane/
 │  ├─ auth.js / sse.js / presence.js / net.js
 │  ├─ mdns.js                 内置 mDNS：把 timemane.local 指向本机（可选，默认开启）
 │  ├─ ws.js / talk.js         实时喊话：零依赖 WebSocket 服务端 + 音频中继
+│  ├─ tunnel.js               可选：远程访问（Cloudflare Tunnel 进程与配置管理，配置存 data/tunnel.json）
 │  ├─ core/                   纯逻辑：状态模型、日程计算、铃声目录、作息生成与校验（timetable.js）
 │  ├─ ai/                     可选：AI 调整课表（service.js 编排 / operations.js 操作与预览 / local-parser.js 本地规则）
 │  ├─ player/                 播放编排、SSDP 发现、DLNA、本机播放
@@ -176,6 +179,7 @@ timemane/
    ├─ usage.md                使用手册：首次配置、日常操作、场景速查
    ├─ timetable.md            作息表进阶：正式铃、按节次生成整份作息、校验
    ├─ ai.md                   AI 调整课表：大模型/本地规则、配置、示例、隐私与撤销
+   ├─ remote-access.md        远程访问（外网控制）：Cloudflare Tunnel 配置、安全前提、排查与隐私
    ├─ pc-only.md              只用电脑打铃：接线、防睡眠、开机自启、体检与失效排查
    ├─ exe.md                  单文件 EXE：使用、参数、数据位置、构建；为什么没有 APK（PWA 说明）
    ├─ xiaoai-dlna.md          小爱音箱 DLNA 原理、型号、排查
@@ -192,9 +196,9 @@ timemane/
 
 ## 六、安全与备份
 
-### 安全（仅限局域网使用）
+### 安全（默认局域网，可选远程访问）
 
-- **不要做端口映射 / 公网暴露**：TimeMane 设计为纯局域网工具，没有为公网访问做防护。
+- **默认不要做端口映射 / 公网暴露**：TimeMane 设计为局域网工具，没有为公网访问做完整防护。确需外网访问时，用内置的「**远程访问（外网控制）**」（Cloudflare Tunnel），**必须先启用 PIN**、只开子域名、用完立即停止，详见 [docs/remote-access.md](docs/remote-access.md)。
 - **建议设置 PIN**：中控台「设置」→「访问安全（PIN）」设置 4–8 位数字。设置后打开中控台就要输入 PIN，手机重开也需要重新输入；忘记 PIN 的处理见 [faq.md 第 8 节](docs/faq.md)。
 - **数据只在本机**：没有云端、没有第三方依赖；`data/secret.txt` 是鉴权密钥，**不要发给别人**，也不要提交到代码仓库（`.gitignore` 已忽略 `data/`）。
 - **日志不含 PIN**：日志用于排错，不会打印 PIN 或密钥。
@@ -217,6 +221,7 @@ timemane/
 | [docs/usage.md](docs/usage.md) | 第一次使用的老师 | 10 分钟上线、首次配置逐步操作、日常使用、按场景查操作、定期检查清单 |
 | [docs/timetable.md](docs/timetable.md) | 想快速排整份作息 / 用正式铃的老师 | 正式铃规则与设置、按节次生成整份作息（参数表 + 默认 29 条对照）、校验作息表 |
 | [docs/ai.md](docs/ai.md) | 想用一句话改课表的老师 | AI 与本地规则的区别、DeepSeek 等接口配置、示例指令、隐私说明、撤销与排错 |
+| [docs/remote-access.md](docs/remote-access.md) | 不在学校也想用手机打铃的老师 | 远程访问是什么、必须先设 PIN、固定域名/快速隧道、Cloudflare 配置步骤、手机使用、停止与删除、故障排查、安全清单与隐私 |
 | [docs/pc-only.md](docs/pc-only.md) | 小爱不能联动 / 只用电脑打铃 | 方案对比、音箱接线、防睡眠、开机自启与自动登录、夜间免打扰（自动休眠+唤醒）、`tools\doctor.bat` 体检、失效排查 |
 | [docs/exe.md](docs/exe.md) | 不想装 Node / 想给别的电脑部署 | 单文件 `TimeMane.exe`：双击即用、`--stop/--status/--doctor/--autostart` 命令、首次导入配置、数据位置、自己构建；为什么没有 APK、手机用 PWA |
 | [docs/xiaomi-tts.md](docs/xiaomi-tts.md) | 小爱不支持 DLNA 的老师 | 云端语音播报的账号准备、启用步骤、限制与排错 |
@@ -245,6 +250,7 @@ timemane/
 | 正式铃和上课铃重复了 / 不想用正式铃 | [faq.md 第 17 节](docs/faq.md) 和 [timetable.md](docs/timetable.md) |
 | 按节次生成后原来的自定义铃声/音量没了 | [faq.md 第 18 节](docs/faq.md) |
 | AI 改作息要联网吗 / 要不要花钱 / 改了没效果 | [faq.md 第 19、20 节](docs/faq.md) 和 [ai.md](docs/ai.md) |
+| 不在学校，想用手机流量打开中控台 | 设置 →「远程访问（外网控制）」，需先启用 PIN；详见 [remote-access.md](docs/remote-access.md) |
 | 正式铃没响 / 个别节次没有正式铃 | [faq.md 第 21 节](docs/faq.md) |
 | 想把一个铃声快速用到很多日程 | 铃声库点卡片上的「适用于」勾选日程，见 [faq.md 第 6 节](docs/faq.md) |
 | 忘记 PIN 了 | [faq.md 第 8 节](docs/faq.md) |

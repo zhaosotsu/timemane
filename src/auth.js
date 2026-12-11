@@ -60,10 +60,21 @@ export function createAuth(store) {
   const dataDir = store.dataDir;
   const secretPath = path.join(dataDir, 'secret.txt');
   let secret = '';
-  /** 最近的失败登录时间戳（滑动 60s 窗口，最多 5 次） */
+  /** 失败登录时间戳（滑动 60s 窗口，最多 5 次）——全部来源合计，防全局洪水 */
   const failedAttempts = [];
   const RATE_WINDOW_MS = 60 * 1000;
   const RATE_MAX = 5;
+  /** 单个 IP 的失败时间戳（60s 窗口） */
+  const perIpFailures = new Map();
+  /** 单个 IP 的连续失败次数（用于封禁） */
+  const perIpConsecutive = new Map();
+  /** 被封禁的 IP → 解封时间戳 */
+  const blockedUntil = new Map();
+  /** 连续失败多少次封禁 / 封禁时长 */
+  const BLOCK_AFTER_FAILURES = 10;
+  const BLOCK_MS = 10 * 60 * 1000;
+  /** 全局失败上限（分布式尝试兜底；正常用户远达不到） */
+  const GLOBAL_RATE_MAX = 30;
 
   function ensureSecret() {
     if (secret) return secret;
@@ -104,24 +115,55 @@ export function createAuth(store) {
   }
 
   /**
-   * 登录校验（含 5 次/分钟限速）
+   * 登录校验：
+   * - 同一 IP 60 秒内最多 5 次失败（防单点爆破）；
+   * - 同一 IP 连续失败 10 次封禁 10 分钟；
+   * - 全局 60 秒内最多 30 次失败（防分布式洪水把限速打满）。
+   * @param {string} pin
+   * @param {string} [ip] 请求来源 IP（缺省时归到 unknown）
    * @returns {{ok:true, token:string} | {ok:false, code:string, message:string}}
    */
-  function login(pin) {
+  function login(pin, ip = '') {
     if (isOpen()) {
       return { ok: false, code: 'PIN_DISABLED', message: '未启用 PIN 保护' };
     }
     const now = Date.now();
+    const clientIp = String(ip || '').trim().slice(0, 60) || 'unknown';
+    const blockedAt = blockedUntil.get(clientIp);
+    if (blockedAt && blockedAt > now) {
+      return { ok: false, code: 'RATE_LIMITED', message: 'PIN 尝试过于频繁，请 10 分钟后再试' };
+    }
+    if (blockedAt) blockedUntil.delete(clientIp);
+
     while (failedAttempts.length && now - failedAttempts[0] > RATE_WINDOW_MS) failedAttempts.shift();
-    if (failedAttempts.length >= RATE_MAX) {
+    if (failedAttempts.length >= GLOBAL_RATE_MAX) {
+      return { ok: false, code: 'RATE_LIMITED', message: '登录尝试过于频繁，请 1 分钟后再试' };
+    }
+    const ipList = (perIpFailures.get(clientIp) || []).filter((at) => now - at <= RATE_WINDOW_MS);
+    if (ipList.length) perIpFailures.set(clientIp, ipList);
+    else perIpFailures.delete(clientIp);
+    if (ipList.length >= RATE_MAX) {
       return { ok: false, code: 'RATE_LIMITED', message: 'PIN 尝试过于频繁，请 1 分钟后再试' };
     }
+
     const pinHash = store.state.settings.pinHash;
     const inputHash = hashPin(pin);
     if (!safeEqual(inputHash, pinHash)) {
+      ipList.push(now);
+      perIpFailures.set(clientIp, ipList);
       failedAttempts.push(now);
+      const consecutive = (perIpConsecutive.get(clientIp) || 0) + 1;
+      if (consecutive >= BLOCK_AFTER_FAILURES) {
+        blockedUntil.set(clientIp, now + BLOCK_MS);
+        perIpConsecutive.delete(clientIp);
+        perIpFailures.delete(clientIp);
+      } else {
+        perIpConsecutive.set(clientIp, consecutive);
+      }
       return { ok: false, code: 'BAD_PIN', message: 'PIN 错误' };
     }
+    perIpFailures.delete(clientIp);
+    perIpConsecutive.delete(clientIp);
     failedAttempts.length = 0;
     return { ok: true, token: tokenFor(pinHash, ensureSecret()) };
   }

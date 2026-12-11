@@ -571,6 +571,7 @@ export async function tick(now = new Date()) {
  * @param {{
  *   store: object, sse?: object, presence?: object, auth?: object, player?: object,
  *   serverInfo?: object, tickMs?: number, version?: string, dataDir?: string|null,
+ *   talk?: object|null, tunnel?: object|null,
  * }} options
  */
 export function createApi({
@@ -583,6 +584,7 @@ export function createApi({
   tickMs = DEFAULT_TICK_MS,
   dataDir = null,
   talk = null,
+  tunnel = null,
 } = {}) {
   if (!store) throw new Error('createApi 需要 store');
   const startedAtMs = Number(serverInfo.startedAtMs) || Date.now();
@@ -637,6 +639,11 @@ export function createApi({
     { method: 'GET', parts: ['xiaomi', 'status'], handler: hXiaomiStatus },
     { method: 'POST', parts: ['xiaomi', 'test'], handler: hXiaomiTest },
     { method: 'GET', parts: ['talk', 'status'], handler: hTalkStatus },
+    { method: 'GET', parts: ['tunnel'], handler: hTunnelStatus },
+    { method: 'PATCH', parts: ['tunnel', 'settings'], handler: hTunnelSettings },
+    { method: 'POST', parts: ['tunnel', 'start'], handler: hTunnelStart },
+    { method: 'POST', parts: ['tunnel', 'stop'], handler: hTunnelStop },
+    { method: 'POST', parts: ['tunnel', 'install'], handler: hTunnelInstall },
     { method: 'POST', parts: ['schedules'], handler: hCreateSchedule },
     { method: 'POST', parts: ['schedules', 'bulk'], handler: hBulkSchedules },
     { method: 'POST', parts: ['schedules', 'template'], handler: hTemplateSchedules },
@@ -699,6 +706,100 @@ export function createApi({
 
   /* ---------------- 各端点实现 ---------------- */
 
+  /* ---------------- 远程访问（cloudflared 隧道） ---------------- */
+
+  function requireTunnel() {
+    if (!tunnel || typeof tunnel.status !== 'function') {
+      throw new ApiError(503, 'TUNNEL_DISABLED', '远程访问未启用');
+    }
+    return tunnel;
+  }
+
+  function throwTunnelFailure(result) {
+    throw new ApiError(
+      Number(result?.httpStatus) || 400,
+      result?.code || 'TUNNEL_ERROR',
+      result?.message || '远程访问操作失败',
+    );
+  }
+
+  function hTunnelStatus(req, res) {
+    sendJson(res, 200, requireTunnel().status());
+  }
+
+  async function hTunnelSettings(req, res) {
+    const manager = requireTunnel();
+    const body = await readJson(req);
+    const result = manager.updateConfig(body);
+    if (!result.ok) throwTunnelFailure(result);
+    sendJson(res, 200, { ok: true, ...result.status });
+  }
+
+  async function hTunnelStart(req, res) {
+    const manager = requireTunnel();
+    const result = manager.start();
+    if (!result.ok) throwTunnelFailure(result);
+    const status = result.status || manager.status();
+    logEntry({
+      type: 'system',
+      level: 'info',
+      result: 'ok',
+      title: '开启远程访问',
+      detail: `已启动 cloudflared 隧道（${status.mode === 'named' ? '固定域名' : '快速隧道'}）`,
+      source: 'system',
+    });
+    try {
+      store.commit({ reason: 'mutation' });
+    } catch {
+      /* 忽略 */
+    }
+    sendJson(res, 200, { ok: true, status });
+  }
+
+  async function hTunnelStop(req, res) {
+    const manager = requireTunnel();
+    const result = await manager.stop();
+    if (!result.ok) throwTunnelFailure(result);
+    logEntry({
+      type: 'system',
+      level: 'info',
+      result: 'ok',
+      title: '关闭远程访问',
+      detail: 'cloudflared 隧道已停止',
+      source: 'system',
+    });
+    try {
+      store.commit({ reason: 'mutation' });
+    } catch {
+      /* 忽略 */
+    }
+    sendJson(res, 200, { ok: true, status: result.status || manager.status() });
+  }
+
+  async function hTunnelInstall(req, res) {
+    const manager = requireTunnel();
+    if (typeof manager.ensureBinary !== 'function') {
+      throw new ApiError(503, 'TUNNEL_DISABLED', '远程访问未启用');
+    }
+    const result = await manager.ensureBinary();
+    if (!result.ok) throwTunnelFailure(result);
+    const mb = Math.round((Number(result.bytes) || 0) / 1024 / 1024);
+    logEntry({
+      type: 'system',
+      level: 'info',
+      result: 'ok',
+      title: '安装 cloudflared',
+      detail: `已下载 cloudflared${mb ? `（${mb}MB）` : ''}`,
+      source: 'system',
+    });
+    try {
+      store.commit({ reason: 'mutation' });
+    } catch {
+      /* 忽略 */
+    }
+    sendJson(res, 200, { ok: true, path: result.path, bytes: result.bytes });
+  }
+
   function hTalkStatus(req, res) {
     const status = talk && typeof talk.status === 'function'
       ? talk.status()
@@ -729,7 +830,8 @@ export function createApi({
   async function hLogin(req, res) {
     const body = await readJson(req);
     const pin = typeof body.pin === 'string' ? body.pin.trim() : String(body.pin ?? '').trim();
-    const result = auth.login(pin);
+    const clientIp = normalizeIp(req.socket?.remoteAddress || req.connection?.remoteAddress || '');
+    const result = auth.login(pin, clientIp);
     if (!result.ok) {
       const status = result.code === 'RATE_LIMITED' ? 429 : result.code === 'PIN_DISABLED' ? 400 : 401;
       sendError(res, status, result.code || 'BAD_PIN', result.message || 'PIN 错误');
