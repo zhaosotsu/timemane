@@ -1,7 +1,8 @@
 /**
  * 本机播放兜底（Windows PowerShell）
  * - wav：System.Media.SoundPlayer 同步播放（阻塞在子进程里，不阻塞服务器事件循环）
- * - 其他（mp3/m4a/ogg/flac）：presentationCore MediaPlayer 异步播放并按 duration 自动停止
+ * - 其他（mp3/m4a/ogg/flac）：presentationCore MediaPlayer 异步播放，按真实时长播完再停
+ *   （durationMs 只允许作为 1 小时安全上限，不能小于真实时长，否则长铃声会被硬截断）
  * - 非 Windows：返回不支持（中文说明）
  * 全部通过子进程执行，stop 时终止子进程。
  */
@@ -20,7 +21,8 @@ function psQuote(value) {
   return String(value ?? '').replace(/'/g, "''");
 }
 
-function buildWavScript(file) {
+/** 构建 wav 播放脚本（导出供测试断言） */
+export function buildWavScript(file) {
   return [
     "$ErrorActionPreference = 'SilentlyContinue'",
     `$player = New-Object System.Media.SoundPlayer '${psQuote(file)}'`,
@@ -28,9 +30,20 @@ function buildWavScript(file) {
   ].join('; ');
 }
 
-function buildMediaScript(file, durationMs, volume) {
-  const duration = Math.max(500, Math.min(180000, Math.round(Number(durationMs) || 5000)));
-  const volumeValue = Math.max(0, Math.min(100, Math.round(Number(volume) || 60))) / 100;
+/**
+ * 单次本机播放的最长时长（毫秒）
+ * - 与状态层 durationMs 归一化上限（1 小时）保持一致
+ * - 这只是「安全上限」，实际播放时长取自上传时探测到的真实时长（durationMs）；
+ *   不要调小，否则长铃声会被硬截断
+ */
+export const MAX_LOCAL_DURATION_MS = 3_600_000;
+
+/** 构建 mp3/m4a/ogg/flac 播放脚本（导出供测试断言） */
+export function buildMediaScript(file, durationMs, volume) {
+  const duration = Math.max(500, Math.min(MAX_LOCAL_DURATION_MS, Math.round(Number(durationMs) || 5000)));
+  // 音量归一化：0 是合法静音；只有未传/非法值才回落到默认 60
+  const rawVolume = volume === null || volume === undefined ? Number.NaN : Number(volume);
+  const volumeValue = Math.max(0, Math.min(100, Math.round(Number.isFinite(rawVolume) ? rawVolume : 60))) / 100;
   let uri = '';
   try {
     uri = pathToFileURL(file).href;
@@ -45,6 +58,8 @@ function buildMediaScript(file, durationMs, volume) {
     `$player.Volume = ${volumeValue}`,
     'Start-Sleep -Milliseconds 500',
     '$player.Play()',
+    // durationMs 来自上传时的 ffprobe/WAV 头，等于音频真实时长；这里等它播完再停。
+    // 不要用固定的小值（旧版 180s 会把 4 分钟的铃声硬截断），1 小时只是安全上限。
     `Start-Sleep -Milliseconds ${duration}`,
     '$player.Stop()',
     '$player.Close()',

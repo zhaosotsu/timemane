@@ -271,11 +271,11 @@ timemane/
 
 ## 九、维护者信息
 
-- **版本**：**v1.12.2**；运行时：Node.js ≥ 20（零第三方运行时依赖，不需要 `npm install`）。
+- **版本**：**v1.12.3**；运行时：Node.js ≥ 20（零第三方运行时依赖，不需要 `npm install`）。
 - 启动：`node src/server.js`（默认 `0.0.0.0:8787`，`DATA_DIR=./data`）。
 - 实时喊话 / 摄像头直播：内置零依赖 WebSocket（`src/ws.js` + `src/talk.js`），4 种角色 `talk/play/camera/view`；手机走 HTTPS `8443`（证书用 `tools/make-cert.bat` 生成到 `data/certs/`）；`HTTPS_PORT=0` 可关闭 HTTPS 监听；电脑接收端由 `tools/receiver-autostart.bat` 装成开机自启（`receiver.ps1` 负责启动与守护，`receiver-window.ps1` 负责直播时恢复/最小化窗口）。
 - 好记地址：启动时内置 mDNS 广播 `timemane.local`，并额外尝试监听 80 端口；`MDNS=0` 关闭广播，`MDNS_NAME=bell` 改名，`EXTRA_PORTS=0` 关闭 80 别名。
-- 测试：`npm test`（即 `node --test`）**182 项全部通过**（自动发现 `test/` 下的测试文件）。
+- 测试：`npm test`（即 `node --test`）**188 项全部通过**（自动发现 `test/` 下的测试文件）。
 - 健康检查：`http://127.0.0.1:8787/api/health`。
 - 接口与数据模型以 [CONTRACT.md](CONTRACT.md) 为准；接口简表见 [docs/api.md](docs/api.md)。
 - 开发/调试：`npm run dev`（`node --watch src/server.js`，改代码自动重启）。
